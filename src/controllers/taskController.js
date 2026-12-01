@@ -1,5 +1,6 @@
 const { Task } = require("../models/Task");
 const Header = require("../models/Header");
+const { recordMakeUp } = require("../services/insightsService");
 const {
   route,
   requireFound,
@@ -130,4 +131,28 @@ const deleteTask = route(
   },
 );
 
-module.exports = { getTasksByHeader, createTask, updateTask, deleteTask };
+/**
+ * POST /tasks/:id/makeup
+ * Cover a habit's latest missed day with an extra session, keeping its streak.
+ * The missed day stays a miss everywhere else (rate, missedByDow); only the
+ * streak counts it. 400 with the reason when there is nothing open to cover.
+ */
+const makeUpTask = route(
+  { action: "making up habit day", failure: "Failed to make up habit day" },
+  async (req, res) => {
+    const task = requireFound(
+      await Task.findById(req.params.id).catch(() => null),
+      "Task not found",
+    );
+    const header = await Header.findById(task.headerId).catch(() => null);
+    res.status(201).json(await recordMakeUp(task, header ? header.name : null));
+  },
+);
+
+module.exports = {
+  getTasksByHeader,
+  createTask,
+  updateTask,
+  deleteTask,
+  makeUpTask,
+};

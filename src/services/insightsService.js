@@ -33,6 +33,74 @@ const {
 const DEFAULT_PERIOD_DAYS = 28;
 
 /**
+ * The longest a missed habit day stays open for a make-up. The make-up window
+ * already closes on its own when the habit's next scheduled day is archived —
+ * this is the backstop for a once-a-week habit (the widest gap a
+ * `day_of_week` task can have) and for a cron that stopped running, so a miss
+ * from weeks ago can never be made up.
+ */
+const MAKE_UP_WINDOW_DAYS = 7;
+
+/** A habit day that keeps the streak alive: done, or made up the next day. */
+const keepsStreak = (result) => result.completed || result.madeUp === true;
+
+/**
+ * Whether a habit's latest missed day can still be made up, and if not, why.
+ *
+ * A make-up is the user covering a missed day with an extra session before
+ * the next scheduled day. The rules, in the order they are checked:
+ *
+ *  1. Only the **latest** archived day is open. Once the next scheduled day
+ *     has been archived the window has closed — so two misses in a row can
+ *     never both be covered.
+ *  2. A day that was done, or already made up, has nothing to make up.
+ *  3. A vacation day cannot be made up. An untouched vacation day is a pause
+ *     and the streak restarts after it by design.
+ *  4. The day before it must not itself be a make-up. Otherwise a user could
+ *     tick only "make up yesterday" each day and carry a streak forever while
+ *     skipping every scheduled day after the first.
+ *  5. The missed day is no more than `MAKE_UP_WINDOW_DAYS` old.
+ *
+ * Pure, so the stats (which show the button) and the endpoint (which accepts
+ * the tap) cannot disagree.
+ *
+ * @param {Array} results  `{ dueDate, completed, vacation, madeUp }`, oldest first
+ * @param {string} [today]  "YYYY-MM-DD"; omit to skip the age check
+ * @returns {{dueDate: string, restores: number} | {reason: string}}
+ *   `restores` is the current streak the make-up would bring back
+ */
+function makeUpCandidate(results, today) {
+  const last = results[results.length - 1];
+  if (!last) return { reason: "This habit has no archived day to make up yet" };
+  if (last.completed) {
+    return { reason: `${last.dueDate} was done — there is nothing to make up` };
+  }
+  if (last.madeUp)
+    return { reason: `${last.dueDate} has already been made up` };
+  if (last.vacation) {
+    return {
+      reason: `${last.dueDate} was a vacation day — the streak restarts after a break`,
+    };
+  }
+  const previous = results[results.length - 2];
+  if (previous && !previous.completed && previous.madeUp) {
+    return {
+      reason: `${previous.dueDate} was already a make-up — two misses in a row cannot be covered`,
+    };
+  }
+  if (today) {
+    const age = daysBetween(`${last.dueDate}T00:00:00Z`, `${today}T00:00:00Z`);
+    if (age === null || age > MAKE_UP_WINDOW_DAYS) {
+      return { reason: `The make-up window for ${last.dueDate} has closed` };
+    }
+  }
+  return {
+    dueDate: last.dueDate,
+    restores: trailingStreak(results.slice(0, -1), keepsStreak) + 1,
+  };
+}
+
+/**
  * The Gemini model the daily report is written by.
  *
  * **Flash, not Pro, and that is not a preference.** Verified against a live
@@ -54,6 +122,72 @@ function insightModel() {
 // ─── Stats (exact math, computed in JS — the model interprets, never counts) ──
 
 /**
+ * Record that the user covered a habit's latest missed day (`POST
+ * /tasks/:id/makeup`).
+ *
+ * Reads the habit's own archived days — not the 28-day stats window — and
+ * applies the same `makeUpCandidate` rules the stats use to offer the action,
+ * so the button and the endpoint can never disagree. The `habit_result` for
+ * the missed day is left untouched (the archive is append-only); a
+ * `habit_makeup` event is appended and the streak maths joins the two.
+ *
+ * @param {Object} task  The task document (must be a `day_of_week` habit)
+ * @param {string|null} headerName  Denormalized, like every archive event
+ * @returns {Promise<Object>} the stored event plus `restores` (the streak it brings back)
+ * @throws {ValidationError} when the day cannot be made up, with the reason
+ */
+async function recordMakeUp(task, headerName) {
+  const { ValidationError } = require("../utils/validate");
+  const Vacation = require("../models/Vacation");
+
+  if (!task.ecd || task.ecd.type !== "day_of_week") {
+    throw new ValidationError(
+      "Only a habit (a task repeating on days of the week) can be made up",
+    );
+  }
+
+  const taskId = task._id.toString();
+  const today = new Date().toISOString().slice(0, 10);
+  const vacations = await Vacation.findAll();
+  const events = await Archive.findForTask(taskId, [
+    "habit_result",
+    "habit_makeup",
+  ]);
+
+  const madeUp = new Set(
+    events.filter((e) => e.type === "habit_makeup").map((e) => e.dueDate),
+  );
+  const results = events
+    .filter((e) => e.type === "habit_result")
+    .map((e) => ({
+      dueDate: e.dueDate,
+      completed: e.completed,
+      vacation: isVacationDay(e.dueDate, vacations),
+      madeUp: !e.completed && madeUp.has(e.dueDate),
+    }));
+
+  const candidate = makeUpCandidate(results, today);
+  if (!candidate.dueDate) throw new ValidationError(candidate.reason);
+
+  const stored = await Archive.append({
+    type: "habit_makeup",
+    taskId,
+    taskName: task.name,
+    headerId: task.headerId,
+    headerName: headerName || null,
+    dueDate: candidate.dueDate,
+    doneAt: new Date(),
+  });
+  return { ...stored, restores: candidate.restores };
+}
+
+/** `makeUpCandidate` as the stats report it: the open make-up, or null. */
+function openMakeUp(results, today) {
+  const candidate = makeUpCandidate(results, today);
+  return candidate.dueDate ? candidate : null;
+}
+
+/**
  * Compute per-habit and per-task statistics from archive events.
  *
  * Vacation ranges change how days are *read*, never what was recorded. The one
@@ -69,13 +203,22 @@ function insightModel() {
  *
  * Pure: no database access, so the arithmetic stays unit-testable.
  *
+ * **Make-ups.** A `habit_makeup` event marks a missed day the user covered
+ * before the next scheduled day. It keeps the streak alive (the day counts in
+ * `currentStreak`/`longestStreak`) but changes nothing else: the day is still
+ * a miss in the completion rate, `missedByDow` and the per-header counts, so
+ * those keep telling the truth about what happened on the day.
+ *
  * @param {Array} events  Archive events, oldest first
  * @param {Object} [options]
  * @param {Array} [options.vacations]  Stored ranges; omitted means "no vacations"
+ * @param {string} [options.today]  "YYYY-MM-DD"; enables each habit's `makeUp`
+ *   age check (see `makeUpCandidate`)
  * @returns {Object}
  */
-function computeStats(events, { vacations = [] } = {}) {
+function computeStats(events, { vacations = [], today } = {}) {
   const habits = {};
+  const makeUps = {}; // habit key → Set of made-up dueDates
   const recurringTasks = {};
   const completedTasks = [];
   const reschedulesByTask = {};
@@ -111,6 +254,13 @@ function computeStats(events, { vacations = [] } = {}) {
         if (e.completed) header.completed++;
         else if (isPausedResult(e, vacations)) header.paused++;
         else header.missed++;
+        break;
+      }
+      case "habit_makeup": {
+        // Joined onto the habit's results after the loop: the make-up is
+        // always written after the day it covers, but a window edge can still
+        // hand us one without the other, and an orphan must count for nothing.
+        bucket(makeUps, e.taskId || e.taskName, () => new Set()).add(e.dueDate);
         break;
       }
       case "task_result": {
@@ -250,8 +400,12 @@ function computeStats(events, { vacations = [] } = {}) {
   // Finalize habit metrics: rate, streaks, misses by weekday
   const wasCompleted = (result) => result.completed;
   const wasPaused = (result) => result.vacation && !result.completed;
-  const habitStats = Object.values(habits).map((h) => {
-    const results = h.results.sort(byDueDate);
+  const habitStats = Object.entries(habits).map(([key, h]) => {
+    const madeUpDays = makeUps[key] || new Set();
+    const results = h.results.sort(byDueDate).map((r) => ({
+      ...r,
+      madeUp: !r.completed && madeUpDays.has(r.dueDate),
+    }));
     const pausedDays = countWhere(results, wasPaused);
     const scheduled = results.length - pausedDays;
     const completed = countWhere(results, wasCompleted);
@@ -271,11 +425,18 @@ function computeStats(events, { vacations = [] } = {}) {
       completed,
       pausedDays,
       completionRate: completionRate(completed, scheduled),
-      // A paused day is not `completed`, so both runs terminate on it without
-      // any extra handling — which is exactly the requested behaviour: the
-      // streak restarts on return rather than spanning the trip.
-      currentStreak: trailingStreak(results, wasCompleted),
-      longestStreak: longestRun(results, wasCompleted),
+      // A paused day is neither completed nor made up (a vacation day cannot
+      // be), so both runs terminate on it without any extra handling — which
+      // is exactly the requested behaviour: the streak restarts on return
+      // rather than spanning the trip. A made-up miss is the one non-completed
+      // day that keeps the run going.
+      currentStreak: trailingStreak(results, keepsStreak),
+      longestStreak: longestRun(results, keepsStreak),
+      madeUpDays: countWhere(results, (r) => r.madeUp),
+      // The missed day the user can still cover, and the streak it would
+      // bring back — null when there is nothing open (the clients show the
+      // make-up action only when this is set).
+      makeUp: openMakeUp(results, today),
       missedByDow,
       recentResults: results.slice(-14),
     };
@@ -408,6 +569,7 @@ const SYSTEM_PROMPT = `You are a personal productivity coach analyzing task-comp
 
 Definitions:
 - "Habits" are tasks scheduled on days of the week (day_of_week). They reset daily and their hit/miss history is the core signal.
+- A habit day the user "made up" (recentResults[].madeUp, counted in madeUpDays) was missed on the day and covered with an extra session before the habit's next scheduled day. It keeps the streak alive, but it is still a miss in completionRate and missedByDow. Treat a make-up as recovery, not as a lapse to scold — but a habit that needs frequent make-ups is drifting off its scheduled days, and that pattern is worth naming.
 - Everything else (one-time dated tasks, day_of_month, day_of_year) are "tasks".
 - A one-time task finished **on or before** the date it was planned for is ON TIME — a success. precomputedStats.oneTimeTasks gives onTimeCount, lateCount and avgSlippageDays (days late, where early and on-the-day completions count as 0), and each entry in .recent carries slippageDays (negative = finished early) plus onTime. Only slippageDays > 0 is slippage: never describe a 0 or negative slippageDays as a slip, a delay or a problem, and don't ask the user to fix it. Credit early and on-the-day completions where the data shows them.
 - "Calls" are people the user must phone on a cadence: "biweekly" means twice a month (periods 1st–14th and 15th–month-end), "monthly" means once a month. The called checkmark resets at each period boundary; a call_result with completed=false means that person was NOT called that period. currentCalls shows the live status for the current period.
@@ -509,7 +671,7 @@ async function buildStats({ periodDays = DEFAULT_PERIOD_DAYS } = {}) {
       })
     : all;
 
-  const stats = computeStats(events, { vacations });
+  const stats = computeStats(events, { vacations, today });
 
   const lifetime = await lifetimeHabitTotals();
   stats.habits = stats.habits.map((habit) => ({
@@ -719,6 +881,9 @@ async function generateInsights({ periodDays = DEFAULT_PERIOD_DAYS } = {}) {
 
 module.exports = {
   computeStats,
+  makeUpCandidate,
+  recordMakeUp,
+  MAKE_UP_WINDOW_DAYS,
   buildStats,
   lifetimeHabitTotals,
   generateInsights,

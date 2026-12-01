@@ -259,6 +259,7 @@ function isCallPeriodExempt(dueDate, frequency, vacations) {
 function eventDay(event) {
   switch (event.type) {
     case "habit_result":
+    case "habit_makeup": // judged on the day it covers, not the day it was tapped
     case "task_result":
     case "call_result":
       return event.dueDate || null;

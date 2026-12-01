@@ -270,7 +270,9 @@ before the field existed. Because it becomes the task's `day_of_week` ECD, and
 cron step 0 only archives a `habit_result` on days that ECD covers, it is
 also what the habit's **streak is measured over**: a Mon/Wed/Fri habit keeps
 its streak across an untouched Tuesday. Changing a started step's `days`
-rewrites its task's ECD client-side in the same action.
+rewrites its task's ECD client-side in the same action. A single missed day can
+be covered before the next scheduled day with
+[`POST /tasks/:id/makeup`](#post-tasksidmakeup), which keeps the streak.
 
 ---
 
@@ -705,6 +707,67 @@ When the deleted task is **undone**, `reason` is stored in the archive as a `tas
 
 ```json
 { "error": "reason must be a string" }
+```
+
+**Error `404`:**
+
+```json
+{ "error": "Task not found" }
+```
+
+### `POST /tasks/:id/makeup`
+
+Covers a habit's **missed** day with an extra session so its streak survives —
+"I skipped yesterday, I'll do it twice today." No request body. Appends a
+`habit_makeup` archive event for the missed day; the `habit_result` for that
+day is left as it was (`completed: false`).
+
+A made-up day **keeps the streak alive** (`currentStreak` / `longestStreak`
+count it) but **stays a miss everywhere else** — completion rate,
+`missedByDow`, `byHeader.missed`, `lifetimeCompleted` — so those keep telling
+the truth about the day itself.
+
+The day that can be made up is the habit's **latest archived day**, and only
+when all of these hold (the same rules `GET /insights/stats` uses to report
+`habits[].makeUp`, so a client that shows the action from there will not be
+refused):
+
+1. It was missed and has not already been made up.
+2. It was not a vacation day — an untouched vacation day is a pause, and the
+   streak restarts after a break by design.
+3. The day before it was not itself a made-up miss — two misses in a row
+   cannot be covered, otherwise ticking only "make up yesterday" every day
+   would carry a streak forever.
+4. It is no more than 7 days old.
+
+Because only the latest day is open, the window closes on its own when the
+habit's next scheduled day is archived: a daily habit missed on Monday can be
+made up any time on Tuesday; a Mon/Wed/Fri habit missed on Friday, until
+Monday's midnight run.
+
+**Response `201`:** the stored event plus `restores`, the current streak the
+make-up brings back.
+
+```json
+{
+  "_id": "...",
+  "type": "habit_makeup",
+  "taskId": "...",
+  "taskName": "Meditate",
+  "headerId": "...",
+  "headerName": "One Step At A Time",
+  "dueDate": "2026-11-30",
+  "doneAt": "2026-12-01T18:20:00.000Z",
+  "at": "2026-12-01T18:20:00.000Z",
+  "restores": 5
+}
+```
+
+**Error `400`:** the task is not a `day_of_week` habit, or there is nothing open
+to make up — `error` says which rule refused it:
+
+```json
+{ "error": "2026-11-30 has already been made up" }
 ```
 
 **Error `404`:**
@@ -1638,7 +1701,7 @@ Returns raw TaskArchive events for the period, oldest first.
 | Parameter | Required | Description                                                                  |
 | --------- | -------- | ---------------------------------------------------------------------------- |
 | `days`    | No       | How many days back to fetch (default 28, max 365). **Raw events only exist inside the retention window** (`ARCHIVE_RETENTION_DAYS`, default 30), so a larger `days` returns whatever survives — use `GET /archive/summary` for older history |
-| `type`    | No       | Filter: `habit_result`, `task_result`, `task_completed`, `task_rescheduled`, `task_deleted`, `call_result` |
+| `type`    | No       | Filter: `habit_result`, `habit_makeup`, `task_result`, `task_completed`, `task_rescheduled`, `task_deleted`, `call_result` |
 
 **Response `200`:**
 
@@ -1658,6 +1721,22 @@ Returns raw TaskArchive events for the period, oldest first.
     "at": "2026-07-04T00:00:01.000Z"
   }
 ]
+```
+
+`habit_makeup` events are logged by [`POST /tasks/:id/makeup`](#post-tasksidmakeup) when the user covers a missed habit day. `dueDate` is the **missed** day, not the day of the tap:
+
+```json
+{
+  "_id": "...",
+  "type": "habit_makeup",
+  "taskId": "...",
+  "taskName": "Meditate",
+  "headerId": "...",
+  "headerName": "Health",
+  "dueDate": "2026-07-03",
+  "doneAt": "2026-07-04T19:30:00.000Z",
+  "at": "2026-07-04T19:30:00.000Z"
+}
 ```
 
 `call_result` events (logged by cron step 8 at each period boundary, before the reset) have no header fields:
@@ -1732,7 +1811,7 @@ Monthly totals only — per-day detail is **not** recoverable from it.
     "eventCount": 412,
     "vacationDays": 4,
     "habits": [
-      { "taskName": "Meditate", "headerName": "Health", "scheduled": 22, "completed": 19, "paused": 4 }
+      { "taskName": "Meditate", "headerName": "Health", "scheduled": 22, "completed": 19, "paused": 4, "madeUp": 1 }
     ],
     "recurring": [
       { "taskName": "Pay rent", "headerName": "Admin", "ecdType": "day_of_month", "scheduled": 1, "completed": 1, "paused": 0 }
@@ -1755,7 +1834,9 @@ Monthly totals only — per-day detail is **not** recoverable from it.
 
 `days` lists the source days already folded into the month — the guard that
 stops a repeated cron run counting a day twice. Calls are deliberately absent
-from `byHeader`; they have no header.
+from `byHeader`; they have no header. A habit's `madeUp` counts the missed days
+the user covered with a make-up that month; those days are still in
+`scheduled` and not in `completed`.
 
 **Vacation rules are applied at fold time**, and have to be: the live stats
 re-derive them on every read, but these totals outlive the events they came
@@ -1800,8 +1881,10 @@ Exact computed stats over the archive — no AI involved. Returns per-habit comp
       "completionRate": 83,
       "currentStreak": 4,
       "longestStreak": 7,
+      "madeUpDays": 1,
+      "makeUp": null,
       "missedByDow": { "Fri": 2 },
-      "recentResults": [{ "dueDate": "2026-07-03", "completed": true, "vacation": false }]
+      "recentResults": [{ "dueDate": "2026-07-03", "completed": true, "vacation": false, "madeUp": false }]
     }
   ],
   "recurringTasks": [],
@@ -1864,6 +1947,19 @@ Exact computed stats over the archive — no AI involved. Returns per-habit comp
   }
 }
 ```
+
+**Make-ups.** A missed habit day the user covered with
+[`POST /tasks/:id/makeup`](#post-tasksidmakeup) keeps the streak alive and
+nothing else:
+
+- `currentStreak` / `longestStreak` count a made-up day like a completed one.
+  It is still a miss in `completed`, `completionRate`, `missedByDow`,
+  `byHeader.missed` and `lifetimeCompleted`.
+- `madeUpDays` is how many of the window's misses were made up, and
+  `recentResults[].madeUp` marks them.
+- `makeUp` is `{ dueDate, restores }` when the habit's latest day is open for a
+  make-up — `restores` being the streak it would bring back — and `null`
+  otherwise. Clients show the make-up action only when it is set.
 
 **Vacation-aware.** Every figure above already has the vacation rules applied —
 see the [Vacation](#vacation) data model for the full table:

@@ -12,6 +12,7 @@ Node.js/Express REST API backend for the TaskAtHand application, backed by Mongo
 - **Vacation** — periods the user booked off (`{ startDate, endDate }`, both inclusive, no overlaps, bookable in advance and editable after the fact). Vacation is a **lens on the history, not a pause button**: every cron step runs unchanged and anything ticked off while away still counts, but a scheduled day that passed on holiday is read as *paused* rather than missed — out of completion rates, `missedByDow` and per-header misses, with slippage, postpones, deletions and call periods each getting their own rule. **Streaks restart on return rather than spanning the break.** While away the stats freeze at the day before departure and the AI report is skipped entirely; the first report back opens with "returned from an N-day break" and a restart plan
 - **On-call** — on-call shifts (`{ date, start, end, type }`, local `HH:mm` times, `type` `primary` (default) or `secondary`). **Recorded separately and never affects tasks** — nothing in the cron, archive, stats or insights reads it. An end at or before the start runs past midnight; shifts may not overlap. Cron step 12 deletes shifts that have ended (dated before yesterday), so only upcoming shifts are kept
 - **Goals** — long-term aims (e.g. "Improve Health") broken into small steps/habits, each `pending` (backlog/paused) or `under_progress` (a lifelong habit) with the weekdays it runs on (`days`, default all seven); clients start one step at a time as a recurring task on those days under a header named "One Step At A Time" (reused if it exists, created otherwise) and keep the two views in sync client-side. Because the nightly archive only records a result on scheduled days, the habit's streak counts only the days the step is set to
+- **Habit make-ups** — skipped a habit day? Cover it with an extra session before the next scheduled day (`POST /tasks/:id/makeup`) and the streak survives. Only the latest missed day can be covered, never a vacation day and never two misses in a row; the covered day still counts as a miss in completion rates
 - **Projects** — long-term projects (e.g. "Automated Stock Market") broken into ordered tasks, with header-style priority ordering, a done/undone barrier inside each project and dated steps ranked above undated ones; giving a task a date mirrors it into the todo under the project's own header (created via `POST /headers` with a `projectId`), and the cron marks the project task done when it deletes the completed todo task — done steps are retained in the project
 - **Server-owned header ordering** — headers linked to a project (`projectId`) are kept in the projects' priority order as one contiguous block, re-applied atomically on header create, project move/rename/delete and nightly by the cron; clients never reorder them
 - **ECD system** — four ECD types (`date`, `day_of_week`, `day_of_month`, `day_of_year`) with full validation
@@ -216,6 +217,7 @@ report is missing, `insightSkipped` in the cron response names the reason.
 | `POST`   | `/tasks`     | Create a task                                   |
 | `PUT`    | `/tasks/:id` | Update task fields, done status, or priority (optional `{ reason }` archived on a postpone) |
 | `DELETE` | `/tasks/:id` | Delete a task (optional `{ reason }`; archived for undone tasks) |
+| `POST`   | `/tasks/:id/makeup` | Make up a habit's latest missed day so its streak survives (logs `habit_makeup`) |
 
 ### Events
 
@@ -368,7 +370,7 @@ npm run cleartest
 | `collections.test.js`    | Test/production collection switching                       |
 | `error-handling.test.js` | 400/404/500 error responses                                |
 | `archive.test.js`        | TaskArchive event log: cron archiving, reschedule + deletion logging, `GET /archive`, and vacation rules surviving the permanent monthly fold |
-| `insights.test.js`       | Stats computation (incl. deletions, on-time vs late, and every vacation rule: paused days, streak restart, the display freeze, adjusted slippage, call exemption, lifetime totals), the once-per-day report gate, and the four `/insights` endpoints |
+| `insights.test.js`       | Stats computation (incl. deletions, on-time vs late, habit make-ups and `POST /tasks/:id/makeup`, and every vacation rule: paused days, streak restart, the display freeze, adjusted slippage, call exemption, lifetime totals), the once-per-day report gate, and the four `/insights` endpoints |
 | `done-at.test.js`        | `doneAt` lifecycle (set on done, cleared on undo/cron reset) |
 | `system.test.js`         | `GET /` and `GET /health` endpoints                        |
 | `utils.test.js`          | The shared utility layer: ordering, priority arithmetic, collection/document helpers, validation, the route wrapper, UTC dates, stats maths, vacation arithmetic, on-call shift arithmetic |

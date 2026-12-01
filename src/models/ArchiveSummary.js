@@ -25,7 +25,7 @@ const {
  *   month: "2026-07",              // UTC calendar month, the document key
  *   days: ["2026-07-01", ...],     // source days already folded in (idempotency)
  *   eventCount: 412,
- *   habits:    [{ taskName, headerName, scheduled, completed }],
+ *   habits:    [{ taskName, headerName, scheduled, completed, paused, madeUp }],
  *   recurring: [{ taskName, headerName, ecdType, scheduled, completed }],
  *   calls:     [{ callName, frequency, scheduled, completed }],
  *   oneTimeTasks: { completed, onTime, late },
@@ -85,7 +85,7 @@ function withDefaults(summary) {
     oneTimeTasks: { ...base.oneTimeTasks, ...(summary.oneTimeTasks || {}) },
     reschedules: { ...base.reschedules, ...(summary.reschedules || {}) },
     deletions: { ...base.deletions, ...(summary.deletions || {}) },
-    habits: (summary.habits || []).map((h) => ({ paused: 0, ...h })),
+    habits: (summary.habits || []).map((h) => ({ paused: 0, madeUp: 0, ...h })),
     recurring: (summary.recurring || []).map((r) => ({ paused: 0, ...r })),
     calls: (summary.calls || []).map((c) => ({ exempt: 0, ...c })),
     byHeader: (summary.byHeader || []).map((h) => ({ paused: 0, ...h })),
@@ -100,6 +100,17 @@ function entry(list, keyField, keyValue, create) {
     list.push(found);
   }
   return found;
+}
+
+/** The month's counters for the habit an event belongs to. */
+function habitEntry(summary, event) {
+  return entry(summary.habits, "taskName", event.taskName, () => ({
+    headerName: event.headerName || null,
+    scheduled: 0,
+    completed: 0,
+    paused: 0,
+    madeUp: 0,
+  }));
 }
 
 /** The `byHeader` bucket for an event, using the same "(no header)" fallback as the live stats. */
@@ -170,12 +181,7 @@ function foldEvents(summary, events, vacations = []) {
 
     switch (event.type) {
       case "habit_result": {
-        const habit = entry(next.habits, "taskName", event.taskName, () => ({
-          headerName: event.headerName || null,
-          scheduled: 0,
-          completed: 0,
-          paused: 0,
-        }));
+        const habit = habitEntry(next, event);
         const paused = isPausedResult(event, vacations);
         if (paused) habit.paused++;
         else habit.scheduled++;
@@ -184,6 +190,13 @@ function foldEvents(summary, events, vacations = []) {
         if (event.completed) header.completed++;
         else if (paused) header.paused++;
         else header.missed++;
+        break;
+      }
+      case "habit_makeup": {
+        // A covered miss. The month keeps how many there were, nothing more:
+        // `completed` stays the days actually done, so lifetime totals read
+        // from these summaries never count a make-up as a completion.
+        habitEntry(next, event).madeUp++;
         break;
       }
       case "task_result": {

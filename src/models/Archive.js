@@ -26,6 +26,11 @@ const BaseModel = require("./BaseModel");
  *  - call_result:     a call's outcome for one period, logged by cron step 8
  *      at the period boundary before the reset (dueDate = the reset day)
  *      { callId, callName, frequency, dueDate, completed, doneAt }
+ *  - habit_makeup:    the user covered a missed habit day with an extra
+ *      session before the habit's next scheduled day (`POST /tasks/:id/makeup`).
+ *      dueDate is the **missed** day; the habit_result for it is left as it
+ *      was (still `completed: false`), and the streak maths joins the two.
+ *      { taskId, taskName, headerId, headerName, dueDate, doneAt }
  *
  * All events additionally carry { type, at } where `at` is the insertion time.
  * dueDate / plannedFor are "YYYY-MM-DD" UTC calendar-day strings.
@@ -59,6 +64,38 @@ class Archive extends BaseModel {
     } catch (error) {
       console.error("[Archive] Failed to log event:", error.message);
     }
+  }
+
+  /**
+   * Insert a single archive event and **let a failure surface**.
+   *
+   * `log` swallows errors because archiving is a side effect of something else
+   * the user did. A make-up is different: the event *is* the operation, so a
+   * failed write must not be answered as a success.
+   * @param {Object} event
+   * @returns {Promise<Object>} the stored event, `at` included
+   */
+  static async append(event) {
+    const collection = await this.getCollection();
+    const stored = { ...event, at: new Date() };
+    await collection.insertOne(stored);
+    return stored;
+  }
+
+  /**
+   * Every raw event of the given types for one task, oldest `dueDate` first.
+   * Bounded by the retention prune, so this never reads more than about a
+   * month of history.
+   * @param {string} taskId  Archive events store task ids as strings
+   * @param {string|string[]} types
+   * @returns {Promise<Array>}
+   */
+  static async findForTask(taskId, types) {
+    const collection = await this.getCollection();
+    return collection
+      .find({ taskId, type: { $in: [].concat(types) } })
+      .sort({ dueDate: 1, at: 1 })
+      .toArray();
   }
 
   /**

@@ -5,6 +5,7 @@ const {
   createTask,
   updateTask,
   deleteTask,
+  makeUpTask,
 } = require("../controllers/taskController");
 
 /**
@@ -127,6 +128,39 @@ router.post("/", createTask);
  *         description: Task not found
  */
 router.put("/:id", updateTask);
+
+/**
+ * @openapi
+ * /tasks/{id}/makeup:
+ *   post:
+ *     tags: [Tasks]
+ *     summary: Make up a habit's missed day
+ *     description: >
+ *       Covers the habit's latest archived day when it was missed, so the
+ *       streak survives. Open only until the habit's next scheduled day is
+ *       archived (and never for more than 7 days); a vacation day, a day that
+ *       was done or already made up, and a miss right after another make-up
+ *       cannot be covered. Appends a `habit_makeup` archive event — the missed
+ *       day still counts as a miss in completion rates and missedByDow.
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       201:
+ *         description: The stored habit_makeup event
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/HabitMakeUp'
+ *       400:
+ *         description: Not a day_of_week habit, or nothing open to make up (the error says why)
+ *       404:
+ *         description: Task not found
+ */
+router.post("/:id/makeup", makeUpTask);
 
 /**
  * @openapi

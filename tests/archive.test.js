@@ -832,6 +832,7 @@ describe("TaskArchive event log", () => {
           scheduled: 1,
           completed: 1,
           paused: 0, // days a vacation excused; none here
+          madeUp: 0, // missed days covered by a make-up; none here
         },
       ]);
     });
@@ -944,6 +945,34 @@ describe("TaskArchive event log", () => {
       expect(second.folded).toBe(0);
       expect(second.summary.eventCount).toBe(2);
       expect(second.summary.habits[0].scheduled).toBe(2);
+    });
+
+    test("a habit_makeup is kept as the month's madeUp count, never as a completion", async () => {
+      const {
+        foldEvents,
+        emptySummary,
+      } = require("../src/models/ArchiveSummary");
+      const { summary } = foldEvents(emptySummary("2026-07"), [
+        {
+          at: "2026-07-15T04:05:00Z",
+          type: "habit_result",
+          taskName: "M",
+          dueDate: "2026-07-14",
+          completed: false,
+        },
+        {
+          at: "2026-07-15T18:00:00Z",
+          type: "habit_makeup",
+          taskName: "M",
+          dueDate: "2026-07-14",
+        },
+      ]);
+
+      expect(summary.habits).toHaveLength(1);
+      expect(summary.habits[0].madeUp).toBe(1);
+      expect(summary.habits[0].completed).toBe(0);
+      expect(summary.habits[0].scheduled).toBe(1);
+      expect(summary.byHeader[0].missed).toBe(1); // still a miss
     });
 
     test("splits a batch across the months it belongs to", async () => {

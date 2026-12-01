@@ -1372,4 +1372,298 @@ describe("Insights", () => {
       expect(latest.model).toBe("test-model");
     });
   });
+
+  describe("Make-ups — covering a missed habit day", () => {
+    const {
+      makeUpCandidate,
+      MAKE_UP_WINDOW_DAYS,
+    } = require("../src/services/insightsService");
+
+    /** A habit result for a given day, for a habit id. */
+    const habit = (dueDate, completed, taskId = "h1") => ({
+      type: "habit_result",
+      taskId,
+      taskName: "Meditate",
+      headerName: "Health",
+      scheduledDays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+      dueDate,
+      completed,
+    });
+    const makeUp = (dueDate, taskId = "h1") => ({
+      type: "habit_makeup",
+      taskId,
+      taskName: "Meditate",
+      headerName: "Health",
+      dueDate,
+    });
+    /** A result row as makeUpCandidate reads it. */
+    const row = (dueDate, completed, extra = {}) => ({
+      dueDate,
+      completed,
+      vacation: false,
+      madeUp: false,
+      ...extra,
+    });
+
+    describe("Stats", () => {
+      test("a made-up miss keeps the streak but stays a miss everywhere else", async () => {
+        await seedArchive([
+          habit(dayUtc(-5), true),
+          habit(dayUtc(-4), true),
+          habit(dayUtc(-3), false),
+          makeUp(dayUtc(-3)),
+          habit(dayUtc(-2), true),
+          habit(dayUtc(-1), true),
+        ]);
+
+        const res = await request(app).get("/insights/stats").expect(200);
+        const h = res.body.habits[0];
+        expect(h.currentStreak).toBe(5); // spans the covered day
+        expect(h.longestStreak).toBe(5);
+        expect(h.madeUpDays).toBe(1);
+        expect(h.completed).toBe(4);
+        expect(h.completionRate).toBe(80); // the miss still counts
+        expect(Object.values(h.missedByDow)).toEqual([1]);
+        expect(res.body.byHeader.Health.missed).toBe(1);
+        expect(h.recentResults.map((r) => r.madeUp)).toEqual([
+          false,
+          false,
+          true,
+          false,
+          false,
+        ]);
+      });
+
+      test("an uncovered miss still ends the streak", async () => {
+        await seedArchive([
+          habit(dayUtc(-3), true),
+          habit(dayUtc(-2), false),
+          habit(dayUtc(-1), true),
+        ]);
+
+        const res = await request(app).get("/insights/stats").expect(200);
+        expect(res.body.habits[0].currentStreak).toBe(1);
+        expect(res.body.habits[0].madeUpDays).toBe(0);
+      });
+
+      test("makeUp offers the latest miss and the streak it would restore", async () => {
+        await seedArchive([
+          habit(dayUtc(-4), true),
+          habit(dayUtc(-3), true),
+          habit(dayUtc(-2), true),
+          habit(dayUtc(-1), false),
+        ]);
+
+        const res = await request(app).get("/insights/stats").expect(200);
+        const h = res.body.habits[0];
+        expect(h.currentStreak).toBe(0);
+        expect(h.makeUp).toEqual({ dueDate: dayUtc(-1), restores: 4 });
+      });
+
+      test("makeUp is null when the latest day was done", async () => {
+        await seedArchive([habit(dayUtc(-2), false), habit(dayUtc(-1), true)]);
+
+        const res = await request(app).get("/insights/stats").expect(200);
+        expect(res.body.habits[0].makeUp).toBeNull();
+      });
+
+      test("a make-up whose day is outside the window counts for nothing", async () => {
+        await seedArchive([makeUp(dayUtc(-40)), habit(dayUtc(-1), true)]);
+
+        const res = await request(app).get("/insights/stats").expect(200);
+        expect(res.body.habits).toHaveLength(1);
+        expect(res.body.habits[0].madeUpDays).toBe(0);
+      });
+    });
+
+    describe("makeUpCandidate rules", () => {
+      const today = "2026-07-10";
+
+      test("only the latest archived day is open", () => {
+        expect(
+          makeUpCandidate(
+            [row("2026-07-08", false), row("2026-07-09", true)],
+            today,
+          ),
+        ).toEqual({
+          reason: "2026-07-09 was done — there is nothing to make up",
+        });
+      });
+
+      test("a day already made up cannot be made up again", () => {
+        expect(
+          makeUpCandidate([row("2026-07-09", false, { madeUp: true })], today)
+            .reason,
+        ).toMatch(/already been made up/);
+      });
+
+      test("a vacation day cannot be made up", () => {
+        expect(
+          makeUpCandidate([row("2026-07-09", false, { vacation: true })], today)
+            .reason,
+        ).toMatch(/vacation/);
+      });
+
+      test("a miss straight after a make-up cannot be covered", () => {
+        expect(
+          makeUpCandidate(
+            [
+              row("2026-07-08", false, { madeUp: true }),
+              row("2026-07-09", false),
+            ],
+            today,
+          ).reason,
+        ).toMatch(/two misses in a row/);
+      });
+
+      test(`a miss older than ${MAKE_UP_WINDOW_DAYS} days is closed`, () => {
+        expect(
+          makeUpCandidate([row("2026-07-02", false)], today).reason,
+        ).toMatch(/window .* has closed/);
+        expect(makeUpCandidate([row("2026-07-03", false)], today).dueDate).toBe(
+          "2026-07-03",
+        );
+      });
+
+      test("restores counts the run before the miss, made-up days included", () => {
+        expect(
+          makeUpCandidate(
+            [
+              row("2026-07-05", false),
+              row("2026-07-06", true),
+              row("2026-07-07", false, { madeUp: true }),
+              row("2026-07-08", true),
+              row("2026-07-09", false),
+            ],
+            today,
+          ),
+        ).toEqual({ dueDate: "2026-07-09", restores: 4 });
+      });
+
+      test("no archived day yet means nothing to make up", () => {
+        expect(makeUpCandidate([], today).reason).toMatch(/no archived day/);
+      });
+    });
+
+    describe("POST /tasks/:id/makeup", () => {
+      let headerId;
+
+      beforeEach(async () => {
+        const db = await getDatabase();
+        await db.collection("Tasks-Test").deleteMany({});
+        await db.collection("Headers-Test").deleteMany({});
+        const header = await request(app)
+          .post("/headers")
+          .send({ name: "One Step At A Time" })
+          .expect(201);
+        headerId = header.body._id;
+      });
+
+      const createHabit = async (
+        ecd = {
+          type: "day_of_week",
+          value: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+        },
+      ) =>
+        (
+          await request(app)
+            .post("/tasks")
+            .send({ name: "Meditate", headerId, ecd })
+            .expect(201)
+        ).body;
+
+      test("covers the latest miss, logs habit_makeup and restores the streak", async () => {
+        const task = await createHabit();
+        const id = task._id;
+        await seedArchive([
+          habit(dayUtc(-3), true, id),
+          habit(dayUtc(-2), true, id),
+          habit(dayUtc(-1), false, id),
+        ]);
+
+        const res = await request(app).post(`/tasks/${id}/makeup`).expect(201);
+        expect(res.body.type).toBe("habit_makeup");
+        expect(res.body.taskId).toBe(id);
+        expect(res.body.taskName).toBe("Meditate");
+        expect(res.body.headerName).toBe("One Step At A Time");
+        expect(res.body.dueDate).toBe(dayUtc(-1));
+        expect(res.body.restores).toBe(3);
+
+        const db = await getDatabase();
+        const stored = await db
+          .collection("TaskArchive-Test")
+          .find({ type: "habit_makeup" })
+          .toArray();
+        expect(stored).toHaveLength(1);
+        // The habit_result for the missed day is left as it was
+        const missed = await db
+          .collection("TaskArchive-Test")
+          .findOne({ type: "habit_result", dueDate: dayUtc(-1) });
+        expect(missed.completed).toBe(false);
+
+        const stats = await request(app).get("/insights/stats").expect(200);
+        const h = stats.body.habits.find((x) => x.taskName === "Meditate");
+        expect(h.currentStreak).toBe(3);
+        expect(h.makeUp).toBeNull();
+      });
+
+      test("a second tap is rejected — the day is already made up", async () => {
+        const task = await createHabit();
+        await seedArchive([habit(dayUtc(-1), false, task._id)]);
+
+        await request(app).post(`/tasks/${task._id}/makeup`).expect(201);
+        const res = await request(app)
+          .post(`/tasks/${task._id}/makeup`)
+          .expect(400);
+        expect(res.body.error).toMatch(/already been made up/);
+      });
+
+      test("400 with the reason when the latest day was done", async () => {
+        const task = await createHabit();
+        await seedArchive([
+          habit(dayUtc(-2), false, task._id),
+          habit(dayUtc(-1), true, task._id),
+        ]);
+
+        const res = await request(app)
+          .post(`/tasks/${task._id}/makeup`)
+          .expect(400);
+        expect(res.body.error).toMatch(/nothing to make up/);
+      });
+
+      test("400 for a vacation day", async () => {
+        const task = await createHabit();
+        await seedVacation(dayUtc(-1), dayUtc(-1));
+        await seedArchive([habit(dayUtc(-1), false, task._id)]);
+
+        const res = await request(app)
+          .post(`/tasks/${task._id}/makeup`)
+          .expect(400);
+        expect(res.body.error).toMatch(/vacation/);
+      });
+
+      test("400 when the habit has no archived day yet", async () => {
+        const task = await createHabit();
+        const res = await request(app)
+          .post(`/tasks/${task._id}/makeup`)
+          .expect(400);
+        expect(res.body.error).toMatch(/no archived day/);
+      });
+
+      test("400 for a task that is not a day_of_week habit", async () => {
+        const task = await createHabit({ type: "date", value: "2026-12-31" });
+        const res = await request(app)
+          .post(`/tasks/${task._id}/makeup`)
+          .expect(400);
+        expect(res.body.error).toMatch(/Only a habit/);
+      });
+
+      test("404 for an unknown or malformed task id", async () => {
+        await request(app)
+          .post("/tasks/507f1f77bcf86cd799439011/makeup")
+          .expect(404);
+        await request(app).post("/tasks/not-an-id/makeup").expect(404);
+      });
+    });
+  });
 });

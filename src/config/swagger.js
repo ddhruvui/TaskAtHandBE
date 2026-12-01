@@ -197,6 +197,31 @@ const options = {
             updatedAt: { type: "string", format: "date-time" },
           },
         },
+        HabitMakeUp: {
+          type: "object",
+          description:
+            "A habit_makeup archive event: the missed habit day the user covered",
+          properties: {
+            _id: { type: "string" },
+            type: { type: "string", example: "habit_makeup" },
+            taskId: { type: "string", example: "507f1f77bcf86cd799439011" },
+            taskName: { type: "string", example: "Meditate" },
+            headerId: { type: "string" },
+            headerName: { type: "string", nullable: true },
+            dueDate: {
+              type: "string",
+              example: "2026-11-30",
+              description: "The missed day that was made up",
+            },
+            doneAt: { type: "string", format: "date-time" },
+            at: { type: "string", format: "date-time" },
+            restores: {
+              type: "integer",
+              example: 5,
+              description: "The current streak the make-up brings back",
+            },
+          },
+        },
         ProjectTask: {
           type: "object",
           required: ["name"],

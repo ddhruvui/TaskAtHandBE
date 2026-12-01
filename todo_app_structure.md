@@ -395,7 +395,8 @@ live stats and the permanent monthly fold, which must agree.
   onto the started step's task as the `day_of_week` ECD, which is what makes
   the **streak day-aware**: cron step 0 only archives a `habit_result` on days
   the ECD covers, so a Mon/Wed/Fri habit keeps its streak across an untouched
-  Tuesday
+  Tuesday. A single missed day can be covered before the next scheduled day
+  with `POST /tasks/:id/makeup` (see TaskArchive → `habit_makeup`)
 - `steps` is replaced wholesale on update — clients send the full list to
   add, rename, reorder, remove or change the status or days of steps
 - `priority` orders the goals themselves and is always contiguous `0..n-1`,
@@ -489,7 +490,9 @@ Append-only history collection (`TaskArchive`, or `TaskArchive-Test` in test
 mode). All events carry `type`, `at` (insertion time), and a denormalized
 `headerName` so history stays readable after headers are renamed or deleted.
 Archive writes never throw — they can't break the operation that triggered
-them.
+them. The one exception is `habit_makeup`, where the event *is* the
+operation: it is written with `Archive.append`, which lets a failed write
+surface as a 500 instead of answering a lost make-up as a success.
 
 | Event type         | Written by            | Meaning                                                          |
 | ------------------ | --------------------- | ---------------------------------------------------------------- |
@@ -498,6 +501,7 @@ them.
 | `task_completed`   | Cron step 4 · `Task.deleteByHeader` | A done task captured (with `plannedFor`, `doneAt`, `headerName`) before deletion — logged both when cron step 4 removes a completed one-off task **and** when a header delete cascades over its done tasks (any ECD type), so completion history is never orphaned |
 | `task_rescheduled` | `Task.update`         | An ECD change: `{ taskId, taskName, headerId, headerName, fromEcd, toEcd, pushedLater, reason }`. `pushedLater` is `true` when a one-time `date` moves later (a postpone). `reason` is the user's optional stated cause for the postpone (`null` when none, or when the reason was blank). A pushed-later reschedule with `reason: null` is unexcused procrastination; a valid stated reason is a legitimate deferral. The reason rides in on the `PUT /tasks/:id` body and is **never** written to the task document. |
 | `task_deleted`     | `Task.delete`         | An **undone** task deleted manually, with the user's `reason`: `{ taskId, taskName, headerId, headerName, ecdType, ecd, reason, taskCreatedAt }`. Logged only for undone tasks (done tasks log nothing); `reason` is `null` when none is supplied. Header-cascade deletes (`Task.deleteByHeader`) do **not** log `task_deleted` for their undone tasks, but their **done** tasks are archived as `task_completed`. |
+| `habit_makeup`     | `POST /tasks/:id/makeup` | The user covered a **missed** habit day with an extra session before the next scheduled day: `{ taskId, taskName, headerId, headerName, dueDate, doneAt }` (`dueDate` = the missed day). The `habit_result` for that day is left as it was (`completed: false`); the stats join the two. See "Habit make-ups" below. |
 | `call_result`      | Cron step 8           | A call's done/missed outcome for one period, logged at the period boundary before the reset: `{ callId, callName, frequency, dueDate, completed, doneAt }` (`dueDate` = the reset day; no header fields — calls have no header) |
 
 ```json
@@ -514,6 +518,34 @@ them.
   "at": "2026-07-04T00:00:01Z"
 }
 ```
+
+#### Habit make-ups
+
+"I skipped yesterday, I'll do it twice today." A make-up keeps a habit's
+streak alive across one missed day, and changes nothing else.
+
+| Figure | A made-up day counts as |
+| ------ | ----------------------- |
+| `currentStreak` / `longestStreak` | **A hit** — the run continues through it |
+| `completed`, `completionRate`, `missedByDow`, `byHeader.missed` | Still a **miss** |
+| `lifetimeCompleted`, `ArchiveSummary.habits[].completed` | Not a completion (the summary keeps a separate `madeUp` count) |
+
+Only the habit's **latest archived day** can be made up (`makeUpCandidate`
+in `insightsService`), and only when it:
+
+1. was missed and has not already been made up;
+2. was not a vacation day — an untouched vacation day is a pause, and the
+   streak restarts after a break by design;
+3. does not directly follow another made-up miss — two misses in a row cannot
+   be covered, or ticking only "make up yesterday" each day would carry a
+   streak forever;
+4. is at most `MAKE_UP_WINDOW_DAYS` (7) old.
+
+So the window closes by itself when the next scheduled day is archived: a
+daily habit missed Monday can be made up any time Tuesday; a Mon/Wed/Fri habit
+missed Friday, until Monday's midnight run. The stats report the open day as
+`habits[].makeUp` (`{ dueDate, restores }` or `null`) using the same function
+the endpoint uses, so a client showing the action from there is never refused.
 
 ---
 
@@ -535,7 +567,7 @@ name.
   "eventCount": 412,
   "vacationDays": 4,
   "habits": [
-    { "taskName": "Meditate", "headerName": "Health", "scheduled": 22, "completed": 19, "paused": 4 }
+    { "taskName": "Meditate", "headerName": "Health", "scheduled": 22, "completed": 19, "paused": 4, "madeUp": 1 }
   ],
   "recurring": [
     { "taskName": "Pay rent", "headerName": "Admin", "ecdType": "day_of_month", "scheduled": 1, "completed": 1, "paused": 0 }
@@ -1104,6 +1136,28 @@ Deletes a task. Shifts priorities of remaining tasks in the same header down to 
 ```
 
 **Response `400`** — `reason` is present but not a string.
+
+#### `POST /tasks/:id/makeup`
+
+Covers the habit's latest missed day so its streak survives (rules under
+TaskArchive → "Habit make-ups"). No body. Appends a `habit_makeup` event.
+
+**Response `201`** — the stored event plus `restores`, the streak it brings back.
+
+```json
+{
+  "type": "habit_makeup",
+  "taskId": "uuid",
+  "taskName": "Meditate",
+  "headerName": "One Step At A Time",
+  "dueDate": "2026-11-30",
+  "doneAt": "2026-12-01T18:20:00Z",
+  "restores": 5
+}
+```
+
+**Response `400`** — not a `day_of_week` habit, or nothing open to make up
+(`error` names the rule). **Response `404`** — task not found.
 
 ---
 

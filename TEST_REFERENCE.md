@@ -760,6 +760,7 @@ Tests the TaskArchive event log: cron archiving (Steps 0 and 5), reschedule logg
 | applies the on-time rule to completed one-off tasks     | Done on the planned day is on time; done after it is late            |
 | a second run neither double-counts nor resurrects anything | Re-running the cron prunes 0 and leaves the month's counts unchanged |
 | re-folding a day already summarised counts it once      | `foldEvents` on the same events returns `folded: 0` — the crash-between-fold-and-delete case |
+| a habit_makeup is kept as the month's madeUp count, never as a completion | The habit's `madeUp` is 1, `completed` stays 0 and `byHeader.missed` stays 1 |
 | splits a batch across the months it belongs to          | Events either side of a month boundary land in their own summaries    |
 | GET /archive/summary returns the months oldest first    | `["2026-06", "2026-07"]`                                              |
 | GET /archive/summary is an empty array before anything is pruned | `[]`, not a 404                                              |
@@ -929,6 +930,30 @@ Every rule applied end to end through `GET /insights/stats`, with seeded ranges 
 | Test                                          | What it checks                                        |
 | ----------------------------------------------- | ------------------------------------------------------- |
 | save persists a report and returns it with an _id | `Insight.save()` inserts; `Insight.latest()` reads it back |
+
+### Make-ups — covering a missed habit day
+
+| Test                                                    | What it checks                                                       |
+| --------------------------------------------------------- | ---------------------------------------------------------------------- |
+| a made-up miss keeps the streak but stays a miss everywhere else | Streak 5 spans the covered day; rate 80%, `missedByDow`, `byHeader.missed`, `madeUpDays: 1`, `recentResults[].madeUp` |
+| an uncovered miss still ends the streak                  | No make-up → streak restarts after the miss                          |
+| makeUp offers the latest miss and the streak it would restore | 3 hits then a miss → `makeUp: { dueDate, restores: 4 }`, current streak 0 |
+| makeUp is null when the latest day was done              | Nothing open                                                         |
+| a make-up whose day is outside the window counts for nothing | An orphan `habit_makeup` creates no habit and no `madeUpDays`    |
+| only the latest archived day is open                     | `makeUpCandidate` refuses when the last day was done                 |
+| a day already made up cannot be made up again            | Reason names the duplicate                                           |
+| a vacation day cannot be made up                         | Reason names the vacation                                            |
+| a miss straight after a make-up cannot be covered        | Two misses in a row stay a break                                     |
+| a miss older than 7 days is closed                       | 8 days old refused, 7 days old accepted                              |
+| restores counts the run before the miss, made-up days included | Earlier made-up days count toward the restored streak          |
+| no archived day yet means nothing to make up             | Empty history is refused                                             |
+| POST covers the latest miss, logs habit_makeup and restores the streak | 201 with `dueDate`/`restores`/`headerName`; the `habit_result` stays `completed: false`; stats streak back to 3, `makeUp` null |
+| a second tap is rejected — the day is already made up    | 400                                                                   |
+| 400 with the reason when the latest day was done         | Endpoint applies the same rules as the stats                         |
+| 400 for a vacation day                                   | Seeded vacation on the missed day                                     |
+| 400 when the habit has no archived day yet               | Fresh habit                                                           |
+| 400 for a task that is not a day_of_week habit           | A `date` task is refused                                             |
+| 404 for an unknown or malformed task id                  | Both a well-formed missing id and garbage                            |
 
 ### Insight retention (cron step 11)
 
