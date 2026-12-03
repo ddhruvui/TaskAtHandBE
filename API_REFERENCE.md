@@ -692,10 +692,11 @@ Deletes a task. Remaining tasks in the same header are shifted to keep prioritie
 ```ts
 {
   reason?: string; // Why the task is being deleted
+  noLongerRequired?: boolean; // Valid delete — skip the archive
 }
 ```
 
-When the deleted task is **undone**, `reason` is stored in the archive as a `task_deleted` event and surfaced to AI insights. Clients require it for undone tasks; deleting a *done* task ignores it. Header-cascade deletes (via `DELETE /headers/:id`) do not archive per-task reasons for undone tasks, but they **do** archive each done task as a `task_completed` event so completion history isn't orphaned.
+When the deleted task is **undone**, `reason` is stored in the archive as a `task_deleted` event and surfaced to AI insights. Clients require it for undone tasks; deleting a *done* task ignores it. Send `noLongerRequired: true` instead for a **valid delete** (the task is simply no longer required): no reason is needed and **nothing is archived**, so it never counts as an abandonment in insights. A non-boolean `noLongerRequired` → `400`. Header-cascade deletes (via `DELETE /headers/:id`) do not archive per-task reasons for undone tasks, but they **do** archive each done task as a `task_completed` event so completion history isn't orphaned.
 
 **Response `200`:**
 
@@ -1774,7 +1775,7 @@ Returns raw TaskArchive events for the period, oldest first.
 }
 ```
 
-`task_deleted` events are logged by the Task model when an **undone** task is deleted manually (see `DELETE /tasks/:id`), carrying the user's `reason`:
+`task_deleted` events are logged by the Task model when an **undone** task is deleted manually (see `DELETE /tasks/:id`), carrying the user's `reason` — except a delete marked `noLongerRequired`, which logs nothing:
 
 ```json
 {

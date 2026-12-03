@@ -297,16 +297,21 @@ class Task extends BaseModel {
    * nothing here — it was already accomplished, and its completion is captured
    * either by cron step 5 (one-off tasks) or by `deleteByHeader` (header
    * cascade, see below).
+   *
+   * `noLongerRequired` marks a *valid* delete: the task simply isn't needed any
+   * more, so it is not an abandonment signal and nothing is archived. Every
+   * other delete of an undone task is archived as above.
    * @param {string} id
    * @param {string} [reason]  Why the task was deleted (undone tasks only)
+   * @param {{ noLongerRequired?: boolean }} [options]
    * @returns {Promise<Object|null>} Deleted task or null
    */
-  static async delete(id, reason) {
+  static async delete(id, reason, { noLongerRequired = false } = {}) {
     const collection = await this.getCollection();
     const task = await this.findById(id);
     if (!task) return null;
 
-    if (!task.done) {
+    if (!task.done && !noLongerRequired) {
       const header = await this.getHeaderForTask(task.headerId);
       await Archive.log({
         type: "task_deleted",

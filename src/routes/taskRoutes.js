@@ -180,6 +180,8 @@ router.post("/:id/makeup", makeUpTask);
  *         Optional deletion reason. When an undone task is deleted, the reason is
  *         stored in the archive as a `task_deleted` event and surfaced to the AI
  *         insights. Clients require it for undone tasks; done tasks ignore it.
+ *         Send `noLongerRequired: true` instead for a valid delete (the task is
+ *         simply no longer required) — nothing is archived.
  *       content:
  *         application/json:
  *           schema:
@@ -187,7 +189,10 @@ router.post("/:id/makeup", makeUpTask);
  *             properties:
  *               reason:
  *                 type: string
- *                 example: "No longer relevant this week"
+ *                 example: "Too big, splitting it up"
+ *               noLongerRequired:
+ *                 type: boolean
+ *                 description: Valid delete — skip the `task_deleted` archive event
  *     responses:
  *       200:
  *         description: Deleted confirmation
@@ -199,7 +204,7 @@ router.post("/:id/makeup", makeUpTask);
  *                 deleted:
  *                   type: string
  *       400:
- *         description: reason is not a string
+ *         description: reason is not a string, or noLongerRequired is not a boolean
  *       404:
  *         description: Task not found
  */

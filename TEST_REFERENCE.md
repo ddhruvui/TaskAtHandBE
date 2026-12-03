@@ -739,6 +739,9 @@ Tests the TaskArchive event log: cron archiving (Steps 0 and 5), reschedule logg
 | trims the reason before storing it                            | `"  too big  "` → `"too big"`; `ecdType: null` for a no-ECD task           |
 | logs task_deleted with reason=null when no reason is provided | Undone delete without a body still archives, `reason: null`                |
 | does NOT log task_deleted when a done task is deleted         | Done tasks were accomplished — no deletion event                           |
+| does NOT log task_deleted when the task is no longer required | `{ noLongerRequired: true }` → task removed, no archive event              |
+| still logs task_deleted when noLongerRequired is false        | `{ reason, noLongerRequired: false }` archives as usual                    |
+| rejects a non-boolean noLongerRequired with 400 and keeps the task | `{ noLongerRequired: "yes" }` → 400, task kept, no archive event      |
 | rejects a non-string reason with 400                          | `{ reason: {…} }` → 400 and no archive event                               |
 
 ### GET /archive

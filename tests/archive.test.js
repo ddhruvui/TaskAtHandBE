@@ -507,6 +507,51 @@ describe("TaskArchive event log", () => {
       expect(events).toHaveLength(0);
     });
 
+    test("does NOT log task_deleted when the task is no longer required", async () => {
+      const h = await createHeader("Work");
+      const t = await createTask({ name: "Not needed", headerId: h._id });
+
+      const res = await request(app)
+        .delete(`/tasks/${t._id}`)
+        .send({ noLongerRequired: true })
+        .expect(200);
+      expect(res.body).toEqual({ deleted: t._id });
+
+      const events = await getArchiveEvents({ type: "task_deleted" });
+      expect(events).toHaveLength(0);
+      const left = await request(app).get(`/tasks?headerId=${h._id}`);
+      expect(left.body.map((x) => x._id)).not.toContain(t._id);
+    });
+
+    test("still logs task_deleted when noLongerRequired is false", async () => {
+      const h = await createHeader("Work");
+      const t = await createTask({ name: "Dropped", headerId: h._id });
+
+      await request(app)
+        .delete(`/tasks/${t._id}`)
+        .send({ reason: "too big", noLongerRequired: false })
+        .expect(200);
+
+      const events = await getArchiveEvents({ type: "task_deleted" });
+      expect(events).toHaveLength(1);
+      expect(events[0].reason).toBe("too big");
+    });
+
+    test("rejects a non-boolean noLongerRequired with 400 and keeps the task", async () => {
+      const h = await createHeader("Work");
+      const t = await createTask({ name: "Bad flag", headerId: h._id });
+
+      await request(app)
+        .delete(`/tasks/${t._id}`)
+        .send({ noLongerRequired: "yes" })
+        .expect(400);
+
+      const events = await getArchiveEvents({ type: "task_deleted" });
+      expect(events).toHaveLength(0);
+      const left = await request(app).get(`/tasks?headerId=${h._id}`);
+      expect(left.body.map((x) => x._id)).toContain(t._id);
+    });
+
     test("rejects a non-string reason with 400", async () => {
       const h = await createHeader("Work");
       const t = await createTask({ name: "Bad reason", headerId: h._id });

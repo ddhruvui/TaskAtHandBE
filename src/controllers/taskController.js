@@ -115,16 +115,24 @@ const updateTask = route(
 
 /**
  * DELETE /tasks/:id
- * Deletes a task and reorders remaining tasks in the same header
+ * Deletes a task and reorders remaining tasks in the same header.
+ * `noLongerRequired: true` is a valid delete — nothing is archived.
  */
 const deleteTask = route(
   { action: "deleting task", failure: "Failed to delete task" },
   async (req, res) => {
     const { id } = req.params;
-    const reason = optionalText((req.body || {}).reason, "reason");
+    const body = req.body || {};
+    const reason = optionalText(body.reason, "reason");
+    const noLongerRequired = optionalBoolean(
+      body.noLongerRequired,
+      "noLongerRequired",
+    );
 
     requireFound(
-      await Task.delete(id, reason ? reason.trim() : undefined),
+      await Task.delete(id, reason ? reason.trim() : undefined, {
+        noLongerRequired: noLongerRequired === true,
+      }),
       "Task not found",
     );
     res.json({ deleted: id });

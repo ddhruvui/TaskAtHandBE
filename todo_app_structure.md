@@ -500,7 +500,7 @@ surface as a 500 instead of answering a lost make-up as a success.
 | `task_result`      | Cron step 0           | A `day_of_month` / `day_of_year` task's outcome for one cycle    |
 | `task_completed`   | Cron step 4 · `Task.deleteByHeader` | A done task captured (with `plannedFor`, `doneAt`, `headerName`) before deletion — logged both when cron step 4 removes a completed one-off task **and** when a header delete cascades over its done tasks (any ECD type), so completion history is never orphaned |
 | `task_rescheduled` | `Task.update`         | An ECD change: `{ taskId, taskName, headerId, headerName, fromEcd, toEcd, pushedLater, reason }`. `pushedLater` is `true` when a one-time `date` moves later (a postpone). `reason` is the user's optional stated cause for the postpone (`null` when none, or when the reason was blank). A pushed-later reschedule with `reason: null` is unexcused procrastination; a valid stated reason is a legitimate deferral. The reason rides in on the `PUT /tasks/:id` body and is **never** written to the task document. |
-| `task_deleted`     | `Task.delete`         | An **undone** task deleted manually, with the user's `reason`: `{ taskId, taskName, headerId, headerName, ecdType, ecd, reason, taskCreatedAt }`. Logged only for undone tasks (done tasks log nothing); `reason` is `null` when none is supplied. Header-cascade deletes (`Task.deleteByHeader`) do **not** log `task_deleted` for their undone tasks, but their **done** tasks are archived as `task_completed`. |
+| `task_deleted`     | `Task.delete`         | An **undone** task deleted manually, with the user's `reason`: `{ taskId, taskName, headerId, headerName, ecdType, ecd, reason, taskCreatedAt }`. Logged only for undone tasks (done tasks log nothing) and never for a `noLongerRequired` delete (a valid delete, not an abandonment); `reason` is `null` when none is supplied. Header-cascade deletes (`Task.deleteByHeader`) do **not** log `task_deleted` for their undone tasks, but their **done** tasks are archived as `task_completed`. |
 | `habit_makeup`     | `POST /tasks/:id/makeup` | The user covered a **missed** habit day with an extra session before the next scheduled day: `{ taskId, taskName, headerId, headerName, dueDate, doneAt }` (`dueDate` = the missed day). The `habit_result` for that day is left as it was (`completed: false`); the stats join the two. See "Habit make-ups" below. |
 | `call_result`      | Cron step 8           | A call's done/missed outcome for one period, logged at the period boundary before the reset: `{ callId, callName, frequency, dueDate, completed, doneAt }` (`dueDate` = the reset day; no header fields — calls have no header) |
 
@@ -653,7 +653,8 @@ read a vacation day as procrastination, and to treat `reschedules.vacationMoves`
 as planning rather than postponement.
 
 Manually deleting an **undone** task logs a `task_deleted` archive event with
-the user's stated `reason`. These feed insights as a `deletions` stats block
+the user's stated `reason` — unless the user picked **No longer required**
+(`noLongerRequired: true`), a valid delete that is not archived at all. These feed insights as a `deletions` stats block
 (`{ count, withReason, recent }`, where `recent` items carry `taskName`,
 `headerName`, `ecdType`, `reason`) plus a `deleted` count in each `byHeader`
 bucket; the raw reasons ride along in the recent events. The report interprets
@@ -1119,7 +1120,7 @@ Updates a task. Handles the following cases:
 
 Deletes a task. Shifts priorities of remaining tasks in the same header down to keep contiguous.
 
-**Request body (optional)** — a deletion `reason`. When the deleted task is **undone**, the reason is archived as a `task_deleted` event and surfaced to AI insights; clients require it for undone tasks. Deleting a *done* task ignores the reason.
+**Request body (optional)** — a deletion `reason`. When the deleted task is **undone**, the reason is archived as a `task_deleted` event and surfaced to AI insights; clients require it for undone tasks. Deleting a *done* task ignores the reason. `noLongerRequired: true` marks a valid delete instead: no reason, nothing archived.
 
 ```json
 {
