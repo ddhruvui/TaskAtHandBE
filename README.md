@@ -10,6 +10,7 @@ Node.js/Express REST API backend for the TaskAtHand application, backed by Mongo
 - **Affirmations** — single short lines the user reads daily (e.g. "Thank you blessing"); completely independent of tasks and headers
 - **Calls** — people the user must call biweekly or monthly (e.g. "Grandma"); completely independent of tasks and headers, with the "called" checkmark auto-reset by the cron at each period boundary (the 15th and the last day of the month)
 - **Vacation** — periods the user booked off (`{ startDate, endDate }`, both inclusive, no overlaps, bookable in advance and editable after the fact). Vacation is a **lens on the history, not a pause button**: every cron step runs unchanged and anything ticked off while away still counts, but a scheduled day that passed on holiday is read as *paused* rather than missed — out of completion rates, `missedByDow` and per-header misses, with slippage, postpones, deletions and call periods each getting their own rule. **Streaks restart on return rather than spanning the break.** While away the stats freeze at the day before departure and the AI report is skipped entirely; the first report back opens with "returned from an N-day break" and a restart plan
+- **Journal** — one page per day (`/journal/:date`) with three pointer lists (habits, short tasks, long tasks) and free-form notes, written by hand. Lines carry inline `**bold**` / `__underline__` / `~~strike~~` markers. **Tasks ticked done are captured** on the day's page (the client sends its local `journalDate` with `done: true`): repeating tasks and "One Step At A Time" habits become habit lines, anything else waits in the page's `unsorted` tray until filed as a short or long task (`POST /journal/:date/sort`). No cron step reads it, nothing written carries between days, and a page left empty is deleted
 - **On-call** — on-call shifts (`{ date, start, end, type }`, local `HH:mm` times, `type` `primary` (default) or `secondary`). **Recorded separately and never affects tasks** — nothing in the cron, archive, stats or insights reads it. An end at or before the start runs past midnight; shifts may not overlap. Cron step 12 deletes shifts that have ended (dated before yesterday), so only upcoming shifts are kept
 - **Goals** — long-term aims (e.g. "Improve Health") broken into small steps/habits, each `pending` (backlog/paused) or `under_progress` (a lifelong habit) with the weekdays it runs on (`days`, default all seven); clients start one step at a time as a recurring task on those days under a header named "One Step At A Time" (reused if it exists, created otherwise) and keep the two views in sync client-side. Because the nightly archive only records a result on scheduled days, the habit's streak counts only the days the step is set to
 - **Habit make-ups** — skipped a habit day? Cover it with an extra session before the next scheduled day (`POST /tasks/:id/makeup`) and the streak survives. Only the latest missed day can be covered, never a vacation day and never two misses in a row; the covered day still counts as a miss in completion rates
@@ -46,6 +47,7 @@ TaskAtHandBE/
 │   │   ├── projectController.js
 │   │   ├── lifeEventController.js
 │   │   ├── onCallController.js
+│   │   ├── journalController.js
 │   │   ├── vacationController.js
 │   │   └── insightController.js
 │   ├── cron/
@@ -60,6 +62,7 @@ TaskAtHandBE/
 │   │   ├── Affirmation.js      # Daily short lines (independent of tasks)
 │   │   ├── Call.js             # Biweekly/monthly call reminders (independent of tasks)
 │   │   ├── OnCall.js           # On-call shifts; a record only, pruned nightly once ended
+│   │   ├── JournalPage.js      # One journal page per day (independent of tasks)
 │   │   ├── Vacation.js         # Booked time off; the ranges every vacation rule derives from
 │   │   ├── Goal.js             # Habit backlogs built one step at a time
 │   │   ├── Project.js          # Long-term projects with ordered task lists
@@ -88,6 +91,7 @@ TaskAtHandBE/
 │       ├── affirmationRoutes.js
 │       ├── callRoutes.js
 │       ├── onCallRoutes.js
+│       ├── journalRoutes.js
 │       ├── vacationRoutes.js
 │       ├── goalRoutes.js
 │       ├── projectRoutes.js
@@ -151,10 +155,11 @@ Server listens on **port 3002** by default.
 | `MONGO_URI`   | —             | MongoDB connection string (required)                   |
 | `PORT`        | `3002`        | HTTP port                                              |
 | `NODE_ENV`    | `development` | `development` / `production` / `test`                  |
-| `USE_TEST_DB` | `false`       | `true` → use `*-Test` collections (Headers, Tasks, Events, LifeEvents, Affirmations, Calls, Vacations, OnCalls, Goals, Projects, TaskArchive, ArchiveSummary, Insights, InsightStats) |
+| `USE_TEST_DB` | `false`       | `true` → use `*-Test` collections (Headers, Tasks, Events, LifeEvents, Affirmations, Calls, Vacations, OnCalls, JournalPages, Goals, Projects, TaskArchive, ArchiveSummary, Insights, InsightStats) |
 | `GEMINI_API_KEY` | —          | Google Gemini API key for AI insight generation (optional; insights are skipped without it) |
 | `GEMINI_MODEL` | `gemini-3.7-flash` | Which Gemini model writes the daily report. Read per call, so a restart switches it — no deploy. Set to `gemini-3.1-pro-preview` once billing is enabled (Pro has no free-tier quota) |
 | `INSIGHT_RETENTION_COUNT` | `100` | How many stored AI reports survive cron step 11. Floored at the `/insights/history` ceiling (`Insight.MAX_HISTORY`), so it can only ever be raised |
+| `JOURNAL_TIMEZONE` | `America/New_York` | The time zone that decides "today" for a task ticked done by a client that sends no `journalDate` (both clients send one) |
 | `ARCHIVE_RETENTION_DAYS` | `30` | How long raw `TaskArchive` events survive before cron step 10 folds them into `ArchiveSummary` and deletes them. Clamped **up** to the 28-day insights window — a smaller value is logged and ignored |
 
 ## Scheduling the daily run
@@ -275,6 +280,16 @@ report is missing, `insightSkipped` in the cron response names the reason.
 | `PUT`    | `/oncall/:id` | Update a shift (validated as a whole)                                       |
 | `DELETE` | `/oncall/:id` | Delete a shift                                                              |
 
+### Journal
+
+| Method   | Path             | Description                                                              |
+| -------- | ---------------- | ------------------------------------------------------------------------ |
+| `GET`    | `/journal`       | Pages with something written, oldest first (optional `?from=&to=`)       |
+| `GET`    | `/journal/:date` | The day's page, or a blank page (`_id: null`) if nothing was written     |
+| `PUT`    | `/journal/:date` | Save `{ habits?, shortTasks?, longTasks?, notes? }` (upsert; empty → deleted) |
+| `POST`   | `/journal/:date/sort` | File an unsorted done task: `{ taskId, to: "shortTasks" \| "longTasks" \| "skip" }` |
+| `DELETE` | `/journal/:date` | Clear the day's page                                                     |
+
 ### Goals
 
 | Method   | Path         | Description                                                     |
@@ -360,6 +375,7 @@ npm run cleartest
 | `affirmations.test.js`   | Affirmations CRUD, validation, trimming, and sorting       |
 | `calls.test.js`          | Calls CRUD, validation, doneAt lifecycle, and sorting      |
 | `oncall.test.js`         | On-call CRUD, time/type validation, overnight and `24:00` shifts, overlap rejection, the yesterday cutoff, and isolation from tasks |
+| `journal.test.js`        | Journal pages: blank-page reads, partial upserts, one page per day, line/notes normalisation, empty-page deletion, range listing, date validation; capture of done tasks (habit vs unsorted, journalDate, dedupe, escaping) and `POST /journal/:date/sort` |
 | `vacation.test.js`       | Vacations CRUD, inclusive/overlap validation, `/status`, the re-date task list, and the `vacationMove` reschedule flag |
 | `goals.test.js`          | Goals CRUD, step status/days validation, trimming, and priority ordering |
 | `projects.test.js`       | Projects CRUD, task validation, dated-first/done-last task sorting, priority moves, project↔header ordering cascades |

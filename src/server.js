@@ -84,6 +84,7 @@ app.use("/goals", require("./routes/goalRoutes"));
 app.use("/projects", require("./routes/projectRoutes"));
 app.use("/archive", require("./routes/archiveRoutes"));
 app.use("/insights", require("./routes/insightRoutes"));
+app.use("/journal", require("./routes/journalRoutes"));
 
 /**
  * @openapi

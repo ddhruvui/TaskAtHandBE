@@ -1,5 +1,6 @@
 const { Task } = require("../models/Task");
 const Header = require("../models/Header");
+const JournalPage = require("../models/JournalPage");
 const { recordMakeUp } = require("../services/insightsService");
 const {
   route,
@@ -14,6 +15,7 @@ const {
   optionalText,
   optionalBoolean,
   optionalPriority,
+  optionalDateString,
   definedFields,
 } = require("../utils/validate");
 
@@ -96,6 +98,11 @@ const updateTask = route(
       ecd,
     });
 
+    // journalDate rides along too: the client's local day, naming the journal
+    // page a task ticked done is captured on. Never stored on the task.
+    const journalDate = optionalDateString(req.body.journalDate, "journalDate");
+    const before = updates.done === true ? await Task.findById(req.params.id).catch(() => null) : null;
+
     // reason is not a task field: it rides along only to annotate the
     // task_rescheduled archive event when an ECD change is a postpone.
     if (updates.reason !== undefined) {
@@ -109,7 +116,16 @@ const updateTask = route(
     // never read as procrastination. Also never stored on the task.
 
     const updated = await Task.update(req.params.id, updates);
-    res.json(requireFound(updated, "Task not found"));
+    requireFound(updated, "Task not found");
+
+    // A task that just became done is written into that day's journal page:
+    // a habit as a line, anything else into the page's "unsorted" tray.
+    if (before && !before.done && updated.done) {
+      const header = await Header.findById(updated.headerId).catch(() => null);
+      await JournalPage.captureDone(journalDate || JournalPage.todayIn(), updated, header ? header.name : null);
+    }
+
+    res.json(updated);
   },
 );
 

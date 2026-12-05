@@ -119,6 +119,16 @@ router.post("/", createTask);
  *                   advance is re-dated before it starts, so the event's own timestamp
  *                   cannot identify it. Never written to the task itself.
  *                 example: true
+ *               journalDate:
+ *                 type: string
+ *                 description: >
+ *                   Optional "YYYY-MM-DD" — the client's local day. When this
+ *                   update marks the task done, the task is captured on that
+ *                   day's journal page (a repeating task or goal habit as a
+ *                   habit line, anything else into the page's unsorted tray).
+ *                   Without it the server uses today in JOURNAL_TIMEZONE
+ *                   (default America/New_York). Never written to the task.
+ *                 example: "2026-12-04"
  *     responses:
  *       200:
  *         description: Updated task

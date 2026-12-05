@@ -259,6 +259,63 @@ On-call shifts CRUD — a record kept apart from tasks. Times are local `HH:mm`,
 
 ---
 
+## tests/journal.test.js
+
+Journal pages — one per day, keyed by `date`, kept apart from tasks. Nothing carries between days and a page saved empty is deleted.
+
+| Test                                                  | What it checks                                                                 |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
+| returns a blank page for a day nothing was written on | `GET /journal/:date` → 200 with `_id: null`, empty lists (incl. `unsorted`, `capturedTaskIds`), `notes: ""`; nothing stored |
+| returns the stored page                               | A saved page comes back with its `_id` and lines                               |
+| rejects invalid date %s                               | `2026-13-01`, `2026-02-30`, `04-12-2026`, `today` → 400 "valid YYYY-MM-DD"     |
+| creates a page with all four sections                 | `PUT` → 200 with every field, `_id`, timestamps; one document stored           |
+| only changes the fields sent                          | A second `PUT { shortTasks }` keeps habits and notes                           |
+| a partial first save starts the other sections blank  | `PUT { notes }` on a new day → lists are `[]`                                  |
+| keeps one document per day across saves               | Two saves of the same day → one document                                       |
+| pages for different days are independent (nothing carries over) | Writing yesterday leaves today blank                                |
+| trims lines, joins newlines and drops blank lines     | `"  Walk  "`, `""`, `"   "`, `"Line\nbreak"` → `["Walk", "Line break"]`       |
+| normalises CRLF and trims trailing space in notes     | `"One\r\nTwo\n\n  "` → `"One\nTwo"`                                          |
+| stores formatting markers verbatim                    | `**`, `__`, `~~` and backslash escapes are not touched                         |
+| deletes the page when it is saved empty               | Emptying every section → blank page returned, document deleted                |
+| saving only blank content for a new day stores nothing | Whitespace-only lines/notes → blank page, no document                         |
+| an empty body on an existing page returns it unchanged | `PUT {}` keeps `updatedAt`                                                    |
+| rejects %j                                            | Non-array list, non-string line, non-string notes, over-long line, over 200 lines, over-long notes → 400; nothing stored |
+| rejects an invalid date                               | `PUT /journal/2026-02-30` → 400                                                |
+| lists every page oldest first                         | `GET /journal` sorted by `date`                                                |
+| filters by an inclusive from/to range                 | `?from=2026-12-01&to=2026-12-31` → only December pages                         |
+| accepts a single bound                                | `?from=` alone works                                                           |
+| rejects an invalid bound                              | `?from=2026-1-1` → 400 "from must be a valid"                                  |
+| deletes a stored page                                 | `DELETE` → `{ deleted: date }`, document gone                                  |
+| returns 404 when no page is stored                    | `DELETE` on an empty day → 404                                                 |
+| rejects an invalid date (DELETE)                      | `DELETE /journal/nope` → 400                                                   |
+
+### Journal capture of done tasks
+
+Ticking a task done (`PUT /tasks/:id { done: true, journalDate }`) writes it into that day's page.
+
+| Test                                                  | What it checks                                                                 |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
+| a repeating task ticked done becomes a habit line     | `day_of_week` task → `habits`, nothing unsorted, id in `capturedTaskIds`       |
+| a %s task is a habit too                              | `day_of_month` and `day_of_year` tasks → `habits`                              |
+| a task under One Step At A Time is a habit            | Goal-habit header → `habits` whatever the ECD                                  |
+| a one-time task waits in the unsorted tray            | Dated and undated tasks → `unsorted` as `{ taskId, text }`, in tick order      |
+| capture goes onto the page for the journalDate sent   | The page for `journalDate`, not another day                                    |
+| appends to a page that already has writing            | Existing lines and notes kept; habit appended                                  |
+| un-ticking leaves the line, re-ticking does not add it twice | Line stays after undo; second tick is a no-op                           |
+| a save from the client does not wipe the tray         | `PUT /journal/:date` leaves `unsorted` alone                                   |
+| escapes formatting characters in task names           | `_`, `*`, `~`, `\` in a name are backslash-escaped                            |
+| updates that don't mark a task done capture nothing   | A rename with `journalDate` stores no page                                     |
+| without a journalDate the page for today in JOURNAL_TIMEZONE is used | Fallback date from `JournalPage.todayIn()`                      |
+| rejects a malformed journalDate                       | `"4/12"` → 400 naming `journalDate`                                            |
+| journalDate is never stored on the task               | Response has no `journalDate`                                                  |
+| files a task under %s                                 | `POST /journal/:date/sort` with `shortTasks` / `longTasks` → line appended there, tray emptied |
+| appends after lines already written                   | Filed line goes after existing short tasks                                     |
+| skip drops it, and deletes a page left empty          | `to: "skip"` on an otherwise empty page → blank page, no document              |
+| 404 when the task isn't waiting on that day           | Already filed, or another day → 404                                            |
+| rejects %j                                            | Missing `taskId`, unknown `to` → 400                                           |
+
+---
+
 ## tests/goals.test.js
 
 Goals CRUD — habit backlogs built one step at a time (roadmaps only; starting/finishing a step happens client-side). Each step also carries the weekdays it runs on (`days`), which clients mirror onto its task's `day_of_week` ECD and which the streak is therefore measured over.

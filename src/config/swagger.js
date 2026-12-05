@@ -26,6 +26,10 @@ const options = {
         description: "Daily affirmation management endpoints",
       },
       {
+        name: "Journal",
+        description: "One journal page per day: habits, short tasks, long tasks and notes",
+      },
+      {
         name: "Goals",
         description: "Goal and step (habit backlog) management endpoints",
       },
@@ -138,6 +142,42 @@ const options = {
             name: { type: "string", example: "Thank you blessing" },
             createdAt: { type: "string", format: "date-time" },
             updatedAt: { type: "string", format: "date-time" },
+          },
+        },
+        JournalPage: {
+          type: "object",
+          description:
+            "Lines and notes carry inline markers: **bold**, __underline__, ~~strike~~ (backslash escapes a marker character).",
+          properties: {
+            _id: {
+              type: "string",
+              nullable: true,
+              description: "null for a day nothing has been written on",
+            },
+            date: { type: "string", example: "2026-12-04" },
+            habits: { type: "array", items: { type: "string" }, example: ["**Dhun** - 100ct"] },
+            shortTasks: { type: "array", items: { type: "string" }, example: ["Call the bank"] },
+            longTasks: { type: "array", items: { type: "string" }, example: ["Finish tax documents"] },
+            notes: { type: "string", example: "Quiet day. ~~Gym~~ moved to tomorrow." },
+            unsorted: {
+              type: "array",
+              description:
+                "Done tasks waiting to be filed as a short or long task (POST /journal/{date}/sort)",
+              items: {
+                type: "object",
+                properties: {
+                  taskId: { type: "string" },
+                  text: { type: "string", example: "Call the bank" },
+                },
+              },
+            },
+            capturedTaskIds: {
+              type: "array",
+              items: { type: "string" },
+              description: "Tasks already captured on this page (a re-tick adds nothing)",
+            },
+            createdAt: { type: "string", format: "date-time", nullable: true },
+            updatedAt: { type: "string", format: "date-time", nullable: true },
           },
         },
         GoalStep: {

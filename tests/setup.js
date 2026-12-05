@@ -45,6 +45,7 @@ beforeAll(async () => {
     "Calls-Test",
     "Vacations-Test",
     "OnCalls-Test",
+    "JournalPages-Test",
     "TaskArchive-Test",
     "Insights-Test",
     "InsightStats-Test",

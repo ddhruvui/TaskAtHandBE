@@ -287,6 +287,53 @@ a project is backfilled, and a header pointing at a deleted project has its
 
 ---
 
+### JournalPage (one journal page per day — kept apart from tasks)
+
+```json
+{
+  "_id": "ObjectId",
+  "date": "YYYY-MM-DD (the client's local day; unique)",
+  "habits": ["string (pointer line)"],
+  "shortTasks": ["string (pointer line)"],
+  "longTasks": ["string (pointer line)"],
+  "notes": "string (free-form, may contain \\n)",
+  "unsorted": [{ "taskId": "string", "text": "string" }],
+  "capturedTaskIds": ["string"],
+  "createdAt": "ISO string",
+  "updatedAt": "ISO string"
+}
+```
+
+- **Kept apart from the cron, archive, stats and insights**; nothing written
+  is ever carried from one page to the next.
+- **Done tasks are captured.** When `PUT /tasks/:id` marks a task done, the
+  task controller calls `JournalPage.captureDone(date, task, headerName)` with
+  the request's `journalDate` (the client's local day; without it, today in
+  `JOURNAL_TIMEZONE`, default `America/New_York`). A repeating task
+  (`day_of_week`, `day_of_month`, `day_of_year`) or one under "One Step At A
+  Time" is appended to `habits`; anything else is pushed onto `unsorted`
+  (`{ taskId, text }`) until `POST /journal/:date/sort` files it under
+  `shortTasks` / `longTasks` or drops it. `capturedTaskIds` makes the capture
+  once-per-day (un-tick + re-tick adds nothing), captured lines are plain
+  lines afterwards (un-ticking leaves them), the name's marker characters are
+  escaped, and the capture never throws — a journal failure never fails the
+  task update. `unsorted`/`capturedTaskIds` are server-owned; `PUT
+  /journal/:date` never touches them.
+- Keyed by `date`, not id: the routes take `/journal/:date`, `PUT` is an
+  atomic upsert (`findOneAndUpdate` with `upsert`), and the model ensures a
+  unique index on `date`, so there is one document per day.
+- Lines and notes carry inline markers the clients render — `**bold**`,
+  `__underline__`, `~~strike~~`, `\` escapes a marker character. The server
+  stores them verbatim and never parses them.
+- Lines are trimmed, inner newlines become spaces and blank lines are dropped
+  (the clients keep an empty line on screen to type into). Notes get CRLF → LF
+  and a trailing trim. Limits: 200 lines × 2000 chars per list, 20000-char notes.
+- **A page with no lines, no notes and nothing unsorted is not stored**: saving it empty deletes
+  the document, and `GET /journal/:date` answers a blank page (`_id: null`) for
+  any day without one.
+
+---
+
 ### Vacation (a period off, where missed work is not procrastination)
 
 ```json
@@ -1096,6 +1143,9 @@ Updates a task. Handles the following cases:
 - **Marking `done = true`**: moves task to last priority in its header, shifts affected tasks up
 - **Marking `done = false`**: moves task to just before the first done task, shifts done tasks down
 - **Changing `priority`**: manual reorder, shifts affected tasks accordingly
+- **`journalDate`** _(optional `"YYYY-MM-DD"`, never stored)_: when the update
+  marks the task done, it is captured on that day's journal page — see
+  JournalPage
 
 **Request body** _(all fields optional)_
 
@@ -1439,6 +1489,35 @@ Partial update; the resulting shift is validated as a whole. **200** / **400** /
 #### `DELETE /oncall/:id`
 
 **200** `{ "deleted": id }` / **404**.
+
+### Journal
+
+#### `GET /journal`
+
+Stored pages, oldest `date` first. Optional inclusive `?from=` / `?to=`
+(`YYYY-MM-DD`; malformed → **400**).
+
+#### `GET /journal/:date`
+
+**200** with the stored page, or the blank page (`_id: null`, empty lists,
+`notes: ""`) for a day nothing was written on. **400** on an invalid date.
+
+#### `PUT /journal/:date`
+
+Partial upsert of `{ habits?, shortTasks?, longTasks?, notes? }` → **200** with
+the page. A page left empty is deleted and the blank page returned. **400** on
+an invalid date or field.
+
+#### `POST /journal/:date/sort`
+
+`{ taskId, to }` with `to` `"shortTasks"` / `"longTasks"` / `"skip"` → **200**
+with the page (the unsorted entry moved onto that list, or dropped; an emptied
+page is deleted and the blank page returned). **400** on an invalid date,
+missing `taskId` or another `to`; **404** when that task isn't waiting there.
+
+#### `DELETE /journal/:date`
+
+**200** `{ "deleted": date }` / **404** when no page is stored.
 
 ### Vacations
 
