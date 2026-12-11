@@ -746,6 +746,43 @@ into them — the two sets are disjoint, so they add without double-counting).
 
 ---
 
+### Restart (a fresh start — wipes the history)
+
+The `Restarts` collection logs every time the history was wiped, one document
+per restart, never pruned:
+
+```json
+{
+  "_id": "ObjectId",
+  "date": "2026-12-11",
+  "restartedAt": "ISO 8601 datetime",
+  "cleared": { "taskArchive": 412, "archiveSummary": 3, "insights": 40, "insightStats": 1 }
+}
+```
+
+`POST /restart { "confirm": true }` (`Restart.restart()`) deletes **every**
+document in `TaskArchive`, `ArchiveSummary`, `Insights` and `InsightStats`,
+then inserts one of these. `date` is today in `JOURNAL_TIMEZONE` (default
+America/New_York, via `JournalPage.todayIn`) — the local day clients show as
+"Restarted from …"; `cleared` counts what was deleted.
+
+Rules:
+
+- **It resets the scorecard, not the plan.** Tasks, headers, goals, projects,
+  life events, calls, vacations, on-call shifts and journal pages are never
+  touched — only the four collections that measure the past.
+- **Irreversible.** Per-day events, monthly roll-ups and stored reports are
+  gone; there is no undo. A POST whose body is not `{ confirm: true }` returns
+  400 and deletes nothing.
+- **Everything downstream rebuilds on its own.** Streaks and rates read the
+  (now empty) archive and start from zero; cron step 9 writes a fresh
+  `InsightStats` the next night; with no stored report the AI report is due
+  again but skips with `no-data` until the archive has events.
+- `GET /restart` returns the latest restart, or `null` if there has never been
+  one.
+
+---
+
 ## Cron Job
 
 **Schedule:** Runs once daily at UTC midnight. All day computations use UTC.
@@ -1943,6 +1980,22 @@ not apply to this explicit request. A report generated here **does** consume
 that day's scheduled run, so the nightly cron will then skip. Optional body `{ "days": 28 }`. Returns `201`
 with the stored report, `404` if the archive is empty, `503` if
 `GEMINI_API_KEY` is not configured.
+
+---
+
+### Restart
+
+#### `GET /restart`
+
+The latest restart (`{ _id, date, restartedAt, cleared }`), or `null` when
+the history has never been wiped. Always `200`.
+
+#### `POST /restart`
+
+Body `{ "confirm": true }` (required). Wipes `TaskArchive`, `ArchiveSummary`,
+`Insights` and `InsightStats`, records today (in `JOURNAL_TIMEZONE`) and
+returns `201` with the stored restart. Anything other than `confirm: true` →
+`400`, nothing deleted. Irreversible.
 
 ---
 

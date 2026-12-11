@@ -357,6 +357,33 @@ touches created headers or tasks.
 
 ---
 
+### Restart
+
+```typescript
+interface Restart {
+  _id: string; // MongoDB ObjectId
+  date: string; // "YYYY-MM-DD" — the local day (JOURNAL_TIMEZONE) the fresh start counts from
+  restartedAt: string; // ISO 8601 timestamp of the wipe
+  cleared: {
+    taskArchive: number; // documents deleted from each collection
+    archiveSummary: number;
+    insights: number;
+    insightStats: number;
+  };
+}
+```
+
+One fresh start. `POST /restart` empties the four collections that measure the
+past — `TaskArchive`, `ArchiveSummary`, `Insights` and `InsightStats` — and
+stores one of these in `Restarts`. **It resets the scorecard, not the plan**:
+tasks, headers, goals, projects, life events, calls, vacations, on-call shifts
+and journal pages are untouched. Streaks, completion rates and the monthly
+history start over from zero; the nightly snapshot and AI report rebuild
+from the new archive as the cron runs. The log is never pruned, so earlier
+restarts stay on record; clients read the latest.
+
+---
+
 ## Error Response Format
 
 All errors return a JSON object with an `error` field:
@@ -2225,6 +2252,53 @@ should hide or disable their "generate now" control when
 
 ---
 
+## Restart API
+
+Base path: `/restart`
+
+### `GET /restart`
+
+The latest restart — drives the clients' Today view line "Restarted from
+**Dec 11, 2026**".
+
+**Response `200`:** A [`Restart`](#restart) object, or `null` when the history
+has never been wiped (a 200, not a 404 — "never restarted" is an ordinary
+state).
+
+```json
+{
+  "_id": "6759a1f0c2e4b8a1d2f3e4a5",
+  "date": "2026-12-11",
+  "restartedAt": "2026-12-11T14:02:31.512Z",
+  "cleared": { "taskArchive": 412, "archiveSummary": 3, "insights": 40, "insightStats": 1 }
+}
+```
+
+### `POST /restart`
+
+Wipes the history and starts fresh: deletes **every** document in
+`TaskArchive`, `ArchiveSummary`, `Insights` and `InsightStats`, then records
+today (in `JOURNAL_TIMEZONE`, default America/New_York) as the restart date.
+**Irreversible** — per-day events, monthly roll-ups and stored AI reports are
+gone for good.
+
+**Request Body (required):**
+
+```json
+{ "confirm": true }
+```
+
+**Response `201`:** The stored [`Restart`](#restart), with `cleared` counting
+what was deleted from each collection.
+
+**Error `400`** — `confirm` is not exactly `true` (nothing is deleted):
+
+```json
+{ "error": "Restart wipes all history — send { confirm: true } to proceed" }
+```
+
+---
+
 ## ECD Validation Rules
 
 | Type           | Valid `value`                              | Invalid examples               |
@@ -2240,10 +2314,10 @@ Valid day abbreviations: `Mon`, `Tue`, `Wed`, `Thu`, `Fri`, `Sat`, `Sun`
 
 ## Collections
 
-| Environment               | Headers        | Tasks        | Events        | Affirmations        | Goals        | Projects        | Calls        | Archive            | Insights        |
-| ------------------------- | -------------- | ------------ | ------------- | ------------------- | ------------ | --------------- | ------------ | ------------------ | --------------- |
-| Production                | `Headers`      | `Tasks`      | `Events`      | `Affirmations`      | `Goals`      | `Projects`      | `Calls`      | `TaskArchive`      | `Insights`      |
-| Test (`USE_TEST_DB=true`) | `Headers-Test` | `Tasks-Test` | `Events-Test` | `Affirmations-Test` | `Goals-Test` | `Projects-Test` | `Calls-Test` | `TaskArchive-Test` | `Insights-Test` |
+| Environment               | Headers        | Tasks        | Events        | Affirmations        | Goals        | Projects        | Calls        | Archive            | Insights        | Restarts        |
+| ------------------------- | -------------- | ------------ | ------------- | ------------------- | ------------ | --------------- | ------------ | ------------------ | --------------- | --------------- |
+| Production                | `Headers`      | `Tasks`      | `Events`      | `Affirmations`      | `Goals`      | `Projects`      | `Calls`      | `TaskArchive`      | `Insights`      | `Restarts`      |
+| Test (`USE_TEST_DB=true`) | `Headers-Test` | `Tasks-Test` | `Events-Test` | `Affirmations-Test` | `Goals-Test` | `Projects-Test` | `Calls-Test` | `TaskArchive-Test` | `Insights-Test` | `Restarts-Test` |
 
 ---
 

@@ -232,6 +232,29 @@ Vacations CRUD and the re-date flow — booked time off, where a missed day is n
 
 ---
 
+## tests/restart.test.js
+
+The fresh-start wipe. `POST /restart` empties the four history collections (`TaskArchive`, `ArchiveSummary`, `Insights`, `InsightStats`) and logs the day; `GET /restart` returns the latest for the clients' Today view.
+
+### GET /restart
+
+| Test                                                  | What it checks                                                                |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
+| returns null when there has never been a restart      | 200 with a `null` body, not a 404                                              |
+| returns the most recent restart                       | Newest `restartedAt` wins regardless of insertion order                        |
+
+### POST /restart
+
+| Test                                                  | What it checks                                                                |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
+| refuses without confirm: true and wipes nothing       | No body, `{}`, `"yes"`, `false` → 400; all four collections and the log untouched |
+| empties the four history collections and reports the counts | 201; `cleared` counts per collection; every collection is empty after     |
+| records today in JOURNAL_TIMEZONE as the restart date | `date` equals `JournalPage.todayIn()`; `restartedAt` is ISO; `GET` returns it  |
+| leaves headers and tasks alone                        | The plan survives the wipe                                                     |
+| keeps earlier restarts in the log                     | Two restarts → two `Restarts` documents                                        |
+
+---
+
 ## tests/oncall.test.js
 
 On-call shifts CRUD — a record kept apart from tasks. Times are local `HH:mm`, an end at or before the start runs past midnight, `"24:00"` is a legal end, shifts may not overlap whatever their type, and a date before yesterday is rejected.

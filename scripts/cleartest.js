@@ -19,6 +19,7 @@ const testCollections = [
   "Insights-Test",
   "InsightStats-Test",
   "ArchiveSummary-Test",
+  "Restarts-Test",
 ];
 
 (async () => {

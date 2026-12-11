@@ -57,6 +57,11 @@ const options = {
         name: "Insights",
         description: "Stats and AI insight report endpoints",
       },
+      {
+        name: "Restart",
+        description:
+          "Wipe the history (archive, summaries, insights, stats) and start fresh",
+      },
       { name: "System", description: "System health endpoints" },
     ],
     components: {
@@ -571,6 +576,32 @@ const options = {
               example: "2026-07-20",
               description:
                 "The UTC day events had to predate to be pruned. Null when nothing was old enough.",
+            },
+          },
+        },
+        Restart: {
+          type: "object",
+          nullable: true,
+          description:
+            "One fresh start. GET /restart returns the latest, or null when the history has never been wiped.",
+          properties: {
+            _id: { type: "string" },
+            date: {
+              type: "string",
+              example: "2026-12-11",
+              description:
+                "The local day (JOURNAL_TIMEZONE) the fresh start counts from",
+            },
+            restartedAt: { type: "string", format: "date-time" },
+            cleared: {
+              type: "object",
+              description: "Documents deleted from each collection",
+              properties: {
+                taskArchive: { type: "integer", example: 412 },
+                archiveSummary: { type: "integer", example: 3 },
+                insights: { type: "integer", example: 40 },
+                insightStats: { type: "integer", example: 1 },
+              },
             },
           },
         },
