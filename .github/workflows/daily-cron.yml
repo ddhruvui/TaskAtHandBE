@@ -38,8 +38,11 @@ jobs:
       # header, due today (New York). Idempotent — a re-run that fails again the
       # same day won't add a second copy. Cron step 4 deletes the task once it's
       # done, and step 5 then removes the emptied "Cron" header.
-      - name: Create "Run cron for Tasks" reminder on failure
-        if: failure()
+      # cancelled() covers the job-level timeout: at timeout-minutes GitHub cancels the job
+      # rather than failing a step (a hung backend can outlast 10 min across curl retries).
+      # It also fires on a manual cancel of a running job.
+      - name: Create "Run cron for Tasks" reminder on failure or timeout
+        if: failure() || cancelled()
         env:
           BASE_URL: https://task-at-hand-be.vercel.app
           HEADER_NAME: Cron
