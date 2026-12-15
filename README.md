@@ -175,7 +175,7 @@ has to trigger it**, and which "something" depends on where the API runs:
 | Host | Trigger |
 | ---- | ------- |
 | Long-lived server (`npm start`, `npm run dev`) | `scheduleCron()` registers an in-process `node-cron` schedule at `0 0 * * *` in `Etc/UTC`, with a UTC `setInterval` fallback |
-| **Serverless (Vercel — the deployed target)** | GitHub Actions [`.github/workflows/daily-cron.yml`](.github/workflows/daily-cron.yml) calls `GET /cron/run` at 12:05 AM America/New_York (EST/EDT aware) |
+| **Serverless (Vercel — the deployed target)** | GitHub Actions [`.github/workflows/daily-cron.yml`](.github/workflows/daily-cron.yml) calls `GET /cron/run` at 12:05 AM America/New_York (EST/EDT aware); on failure it adds a "Run cron for Tasks" task due today |
 
 On a serverless host the instance is frozen the moment a response is written, so
 a timer set for midnight is never reached. `scheduleCron()` detects that

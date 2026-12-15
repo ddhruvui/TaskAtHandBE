@@ -1852,7 +1852,7 @@ response carries
 
 Triggers the cron job. No request body required. Runs the same steps as `POST /cron/run` using the current UTC date.
 
-**This is the production daily trigger**: the GitHub Actions workflow `.github/workflows/daily-cron.yml` calls it at 12:05 AM America/New_York.
+**This is the production daily trigger**: the GitHub Actions workflow `.github/workflows/daily-cron.yml` calls it at 12:05 AM America/New_York. If the workflow fails it adds a "Run cron for Tasks" task (ECD = today, New York) under a "Cron" header — created if missing, and not duplicated on a same-day re-run — so a missed night shows up on the todo list.
 
 **Response `200`**
 

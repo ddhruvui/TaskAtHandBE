@@ -1622,7 +1622,7 @@ unlinked (`projectId: null`) so it leaves the project block.
 
 The cron job runs daily at UTC midnight and performs the following steps to maintain task state and history.
 
-**What fires it depends on the host.** On a long-lived server (`npm start`, `npm run dev`) `scheduleCron()` registers an in-process `node-cron` schedule in the `Etc/UTC` timezone, with a UTC `setInterval` fallback. On a **serverless** host — which is where this API is deployed — no timer survives between requests, so `scheduleCron()` declines and the schedule lives in the GitHub Actions workflow [`.github/workflows/daily-cron.yml`](.github/workflows/daily-cron.yml), which issues a **GET** to `/cron/run` at 12:05 AM America/New_York (it schedules both 04:05 and 05:05 UTC and skips whichever isn't midnight in New York, so it follows EST/EDT).
+**What fires it depends on the host.** On a long-lived server (`npm start`, `npm run dev`) `scheduleCron()` registers an in-process `node-cron` schedule in the `Etc/UTC` timezone, with a UTC `setInterval` fallback. On a **serverless** host — which is where this API is deployed — no timer survives between requests, so `scheduleCron()` declines and the schedule lives in the GitHub Actions workflow [`.github/workflows/daily-cron.yml`](.github/workflows/daily-cron.yml), which issues a **GET** to `/cron/run` at 12:05 AM America/New_York (it schedules both 04:05 and 05:05 UTC and skips whichever isn't midnight in New York, so it follows EST/EDT). If the workflow fails it adds a "Run cron for Tasks" task (ECD = today, New York) under a "Cron" header — created if missing, and not duplicated on a same-day re-run — so a missed night shows up on the todo list.
 
 ### Cron Steps
 
