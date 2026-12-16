@@ -263,7 +263,8 @@ a project is backfilled, and a header pointing at a deleted project has its
   "_id": "ObjectId",
   "date": "YYYY-MM-DD (the day the shift starts)",
   "start": "HH:mm (local, 00:00–23:59)",
-  "end": "HH:mm (local, 00:00–24:00; at or before start = runs past midnight)",
+  "end": "HH:mm (local, 00:00–24:00), on endDate",
+  "endDate": "YYYY-MM-DD (the day it ends, on or after date) | null (older shifts)",
   "type": "primary | secondary (default primary)",
   "note": "string (optional, default \"\")",
   "createdAt": "ISO string",
@@ -274,14 +275,21 @@ a project is backfilled, and a header pointing at a deleted project has its
 - **Kept apart from the todo.** Nothing in the cron (except step 12), the
   archive, the stats or the insights reads `OnCalls`; a shift never changes a
   task.
-- Times are wall-clock in the user's own timezone. `"22:00"`–`"06:00"` is one
-  overnight shift; `"24:00"` is a legal end (midnight at the close of `date`),
-  never a start. `start === end` is rejected.
+- Times are wall-clock in the user's own timezone. **A shift may span days**:
+  with an `endDate` it runs from `start` on `date` to `end` on `endDate` (one
+  continuous shift, e.g. Fri 18:00 → Mon 09:00) and must end after it starts;
+  an `endDate` before `date` is rejected. Without one (`null` — shifts stored
+  before multi-day shifts existed) `"22:00"`–`"06:00"` is one overnight shift
+  and `start === end` is rejected. `"24:00"` is a legal end (midnight at the
+  close of its day), never a start. Read the end day through `shiftEndDate` in
+  `src/utils/oncall.js`, never `endDate` directly.
 - Shifts **may not overlap**, whatever their type — compared on one absolute
   minute axis, so an overnight shift clashes with an early shift the next day.
   Back-to-back shifts are fine.
-- A `date` before yesterday (UTC) is rejected on create/update, and **cron step
-  12 deletes shifts dated before yesterday**. Unlike `Vacations` these rows are
+- A shift that ended before yesterday (UTC) — judged by `endDate`, else
+  `date` — is rejected on create/update, `GET /oncall` lists only the rest, and
+  **cron step 12 deletes the ones that ended before yesterday**; a multi-day
+  shift is kept for as long as it runs. Unlike `Vacations` these rows are
   disposable — no rule is re-derived from a past shift. Arithmetic lives in
   `src/utils/oncall.js`.
 
@@ -1003,8 +1011,10 @@ each period boundary:
 
 #### Step 12 — Delete ended on-call shifts _(every night)_
 
-- Deletes `OnCalls` whose `date` is before yesterday, measured from the run's
-  day (so `POST /cron/run { date }` drives it)
+- Deletes `OnCalls` that ended before yesterday, measured from the run's day
+  (so `POST /cron/run { date }` drives it): a row with an `endDate` is judged
+  by it — a multi-day shift that started a week ago stays while it runs — and
+  an older row without one by its `date`
 - **Yesterday is kept on purpose**: the cron runs on UTC days while shifts are
   in the user's local time, and an overnight shift that started yesterday may
   still be running. The clients hide a shift the moment its end passes on
@@ -1510,13 +1520,16 @@ Deletes a call.
 
 #### `GET /oncall`
 
-Shifts dated yesterday (UTC) or later, by `date` then `start`.
+Shifts that end yesterday (UTC) or later (`endDate`, else `date`), by `date`
+then `start`.
 
 #### `POST /oncall`
 
-`{ date, start, end, type?, note? }` → **201** with the shift. `type`
-defaults to `"primary"`. **400** on a malformed field, `start === end`, a date
-before yesterday, or an overlap.
+`{ date, start, end, endDate?, type?, note? }` → **201** with the shift.
+`endDate` makes it one continuous shift ending on that day (stored `null` when
+omitted); `type` defaults to `"primary"`. **400** on a malformed field, an
+`endDate` before `date`, a shift that doesn't end after it starts, one that
+ended before yesterday, or an overlap.
 
 #### `PUT /oncall/:id`
 

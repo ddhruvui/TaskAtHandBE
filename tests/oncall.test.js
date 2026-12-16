@@ -127,6 +127,103 @@ describe("On-call shifts", () => {
       );
     });
 
+    test("stores endDate as null on a shift that ends on its own day", async () => {
+      const res = await createShift({
+        date: dayUtc(7),
+        start: "22:00",
+        end: "06:00",
+      }).expect(201);
+      expect(res.body.endDate).toBeNull();
+    });
+
+    test("creates one continuous multi-day shift with an endDate", async () => {
+      const res = await createShift({
+        date: dayUtc(10),
+        endDate: dayUtc(13),
+        start: "18:00",
+        end: "09:00",
+        note: "weekend",
+      }).expect(201);
+      expect(res.body).toMatchObject({
+        date: dayUtc(10),
+        endDate: dayUtc(13),
+        start: "18:00",
+        end: "09:00",
+        type: "primary",
+        note: "weekend",
+      });
+    });
+
+    test("accepts an endDate the next day for an overnight shift", async () => {
+      await createShift({
+        date: dayUtc(10),
+        endDate: dayUtc(11),
+        start: "22:00",
+        end: "06:00",
+      }).expect(201);
+    });
+
+    test.each([
+      [{ endDate: "12/21" }, /endDate must be a YYYY-MM-DD/],
+      [{ endDate: "BEFORE" }, /endDate must be on or after date/],
+      [{ endDate: "SAME", start: "22:00", end: "06:00" }, /end after it starts/],
+      [{ endDate: "SAME", start: "09:00", end: "09:00" }, /end after it starts/],
+    ])("rejects endDate %o", async (body, message) => {
+      const date = dayUtc(10);
+      const endDate =
+        body.endDate === "BEFORE"
+          ? dayUtc(9)
+          : body.endDate === "SAME"
+            ? date
+            : body.endDate;
+      const res = await createShift({
+        start: "09:00",
+        end: "22:00",
+        ...body,
+        date,
+        endDate,
+      }).expect(400);
+      expect(res.body.error).toMatch(message);
+    });
+
+    test("accepts a multi-day shift that started days ago and is still running", async () => {
+      await createShift({
+        date: dayUtc(-3),
+        endDate: dayUtc(1),
+        start: "18:00",
+        end: "09:00",
+      }).expect(201);
+    });
+
+    test("rejects a multi-day shift that ended before yesterday", async () => {
+      const res = await createShift({
+        date: dayUtc(-5),
+        endDate: dayUtc(-2),
+        start: "18:00",
+        end: "09:00",
+      }).expect(400);
+      expect(res.body.error).toMatch(/past/);
+    });
+
+    test("rejects a shift on a day a multi-day shift already covers", async () => {
+      await createShift({
+        date: dayUtc(10),
+        endDate: dayUtc(13),
+        start: "18:00",
+        end: "09:00",
+      }).expect(201);
+      const res = await createShift({
+        date: dayUtc(12),
+        start: "10:00",
+        end: "12:00",
+      }).expect(400);
+      expect(res.body.error).toMatch(/overlaps/);
+      // Right after it ends is free
+      await createShift({ date: dayUtc(13), start: "09:00", end: "17:00" }).expect(
+        201,
+      );
+    });
+
     test("allows back-to-back shifts", async () => {
       const date = dayUtc(6);
       await createShift({ date, start: "09:00", end: "17:00" }).expect(201);
@@ -150,6 +247,20 @@ describe("On-call shifts", () => {
         [dayUtc(-1), "22:00"],
         [dayUtc(4), "08:00"],
         [dayUtc(4), "14:00"],
+      ]);
+    });
+
+    test("lists a multi-day shift that started days ago while it runs", async () => {
+      const db = await getDatabase();
+      await db.collection("OnCalls-Test").insertMany([
+        // Still running: ends tomorrow
+        { date: dayUtc(-4), endDate: dayUtc(1), start: "18:00", end: "09:00" },
+        // Ended two days ago
+        { date: dayUtc(-6), endDate: dayUtc(-2), start: "18:00", end: "09:00" },
+      ]);
+      const res = await request(app).get("/oncall").expect(200);
+      expect(res.body.map((s) => [s.date, s.endDate])).toEqual([
+        [dayUtc(-4), dayUtc(1)],
       ]);
     });
   });
@@ -183,6 +294,39 @@ describe("On-call shifts", () => {
         .send({ end: "09:00" })
         .expect(400);
       expect(res.body.error).toMatch(/differ/);
+    });
+
+    test("sets and clears endDate", async () => {
+      const created = await createShift({
+        date: dayUtc(8),
+        start: "18:00",
+        end: "09:00",
+      });
+      const multi = await request(app)
+        .put(`/oncall/${created.body._id}`)
+        .send({ endDate: dayUtc(10) })
+        .expect(200);
+      expect(multi.body.endDate).toBe(dayUtc(10));
+
+      const single = await request(app)
+        .put(`/oncall/${created.body._id}`)
+        .send({ endDate: null })
+        .expect(200);
+      expect(single.body.endDate).toBeNull();
+    });
+
+    test("rejects moving date past the shift's endDate", async () => {
+      const created = await createShift({
+        date: dayUtc(8),
+        endDate: dayUtc(10),
+        start: "18:00",
+        end: "09:00",
+      });
+      const res = await request(app)
+        .put(`/oncall/${created.body._id}`)
+        .send({ date: dayUtc(11) })
+        .expect(400);
+      expect(res.body.error).toMatch(/endDate must be on or after date/);
     });
 
     test("does not count the shift as overlapping itself", async () => {

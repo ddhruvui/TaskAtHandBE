@@ -430,8 +430,15 @@ const options = {
             end: {
               type: "string",
               description:
-                "Local end time, HH:mm (00:00–24:00). At or before start = runs past midnight",
+                "Local end time, HH:mm (00:00–24:00), on endDate. Without endDate: at or before start = runs past midnight",
               example: "22:00",
+            },
+            endDate: {
+              type: "string",
+              nullable: true,
+              description:
+                "Day the shift ends, YYYY-MM-DD (on or after date) — one continuous shift may span days. null on shifts stored before multi-day shifts, which end on date (or the next day when end ≤ start)",
+              example: "2026-11-18",
             },
             type: {
               type: "string",

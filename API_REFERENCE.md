@@ -166,7 +166,8 @@ interface OnCall {
   _id: string; // MongoDB ObjectId
   date: string; // "YYYY-MM-DD" — the day the shift starts
   start: string; // "HH:mm" local time, "00:00"–"23:59"
-  end: string; // "HH:mm" local time, "00:00"–"24:00"; at or before start = runs past midnight
+  end: string; // "HH:mm" local time, "00:00"–"24:00", on endDate
+  endDate: string | null; // "YYYY-MM-DD" — the day it ends (on or after date); null on older shifts
   type: "primary" | "secondary"; // default "primary"
   note: string; // Optional free text (default: "")
   createdAt: string; // ISO 8601 timestamp
@@ -175,13 +176,18 @@ interface OnCall {
 ```
 
 An on-call shift. **Recorded separately — it never affects tasks**: nothing in
-the cron, archive, stats or insights reads it. An `end` at or before `start`
-means the shift runs into the next day (`"22:00"`–`"06:00"`), and `"24:00"` is
-an end meaning midnight at the close of `date`. Shifts **may not overlap**,
-whatever their type (back-to-back is fine). A `date` before yesterday (UTC) is
-rejected, and cron step 12 deletes shifts dated before yesterday — yesterday is
-kept because an overnight shift that started then may still be running in the
-user's timezone. Clients hide a shift once its end has passed on their clock.
+the cron, archive, stats or insights reads it. With an `endDate` the shift runs
+from `start` on `date` to `end` on `endDate` — **one continuous shift that may
+span days** (`"Fri 18:00 → Mon 09:00"`); it must end after it starts. Without
+one (`null`: shifts stored before multi-day shifts existed, or a client that
+omits it) an `end` at or before `start` means the shift runs into the next day
+(`"22:00"`–`"06:00"`). `"24:00"` is an end meaning midnight at the close of its
+day. Shifts **may not overlap**, whatever their type (back-to-back is fine). A
+shift that ended before yesterday (UTC) — judged by `endDate`, else `date` — is
+rejected, and cron step 12 deletes those; yesterday is kept because a shift
+ending then may still be running in the user's timezone, and a multi-day shift
+is kept for as long as it runs, however long ago it started. Clients hide a
+shift once its end has passed on their clock.
 
 ---
 
@@ -1301,7 +1307,9 @@ Base path: `/oncall`. Shifts are a record only — see the `OnCall` model.
 
 ### `GET /oncall`
 
-Shifts dated yesterday (UTC) or later, ordered by `date` then `start`.
+Shifts that end yesterday (UTC) or later — `endDate`, else `date` — ordered by
+`date` then `start`. A multi-day shift that started days ago is listed while it
+runs.
 
 **Response `200`:** `OnCall[]`
 
@@ -1311,18 +1319,26 @@ Shifts dated yesterday (UTC) or later, ordered by `date` then `start`.
 { "date": "2026-11-16", "start": "09:00", "end": "22:00", "type": "primary", "note": "" }
 ```
 
-`date`, `start` and `end` are required; `type` defaults to `"primary"`;
-`note` is optional.
+```json
+{ "date": "2026-12-18", "endDate": "2026-12-21", "start": "18:00", "end": "09:00" }
+```
+
+`date`, `start` and `end` are required; `endDate` is optional (stored as
+`null` when omitted); `type` defaults to `"primary"`; `note` is optional.
 
 **Response `201`:** the created `OnCall`.
 
-**Error `400`:** malformed date/time/type, `start` equal to `end`, a `date`
-before yesterday, or an overlap with an existing shift
+**Error `400`:** malformed date/time/type/`endDate`, an `endDate` before
+`date` (`"endDate must be on or after date"`), a shift that doesn't end after
+it starts (`"start and end must differ"`, or with an `endDate` `"the shift must
+end after it starts"`), a shift that ended before yesterday, or an overlap with
+an existing shift
 (`"Shift overlaps an existing one (2026-11-16 09:00–22:00)"`).
 
 ### `PUT /oncall/:id`
 
-Partial update of any of `date`, `start`, `end`, `type`, `note`. The resulting
+Partial update of any of `date`, `start`, `end`, `endDate`, `type`, `note`
+(`endDate: null` makes it a shift that ends on its own `date` again). The resulting
 shift is validated as a whole (same rules as create; the shift never overlaps
 itself).
 
@@ -1640,7 +1656,7 @@ The cron job runs daily at UTC midnight and performs the following steps to main
 | 9    | Every day          | Refresh the `InsightStats` snapshot: recompute habit streaks/rates, on-time vs late tasks, reschedules, deletions, per-header rollups and call results over the last 28 days of `TaskArchive` and replace the stored document. **No AI, no `GEMINI_API_KEY`, not suppressed by `skipInsights`** — streaks stay current nightly. Failure never fails the run (`statsRefreshed: false`) |
 | 10   | Every day          | **Summarise, then prune the archive**: fold `TaskArchive` events older than `ARCHIVE_RETENTION_DAYS` (default 30) into `ArchiveSummary` — one document per calendar month, kept forever — then delete the raw events. The cutoff is a **UTC day boundary** (only whole days are pruned) measured from the **real** clock, not the run's `date` override; the fold is idempotent per source day. Retention is clamped up to the 28-day insights window. Reports `archiveEventsPruned`, `archiveEventsFolded`, `archiveMonthsSummarised`, `archiveCutoff` |
 | 11   | Every day          | **Trim stored insight reports**: keep only the newest `INSIGHT_RETENTION_COUNT` (default 100 — the `/insights/history` ceiling, so older reports are unreachable anyway). No roll-up: a report is prose derived from `TaskArchive`, whose numbers survive in `ArchiveSummary`. Retention is floored at the ceiling. Reports `insightReportsPruned` |
-| 12   | Every day          | **Delete ended on-call shifts**: remove `OnCalls` dated before yesterday (relative to the run's day). Yesterday is kept because an overnight shift may still be running in the user's timezone. Nothing else in the cron reads on-call. Reports `onCallPruned` |
+| 12   | Every day          | **Delete ended on-call shifts**: remove `OnCalls` that ended before yesterday (relative to the run's day) — judged by `endDate`, else `date`, so a multi-day shift stays while it runs. Yesterday is kept because a shift ending then may still be running in the user's timezone. Nothing else in the cron reads on-call. Reports `onCallPruned` |
 | —    | Every day          | Generate the AI insight report — once per **UTC day**. Requires `GEMINI_API_KEY`; skipped in tests; failure never fails the run. Every run reports `insightGenerated`, plus an `insightSkipped` reason whenever it is `false` (see the table under `POST /cron/run`). `POST /insights/generate` bypasses the once-per-day gate |
 
 #### Resolving "next upcoming ECD" for step 7
