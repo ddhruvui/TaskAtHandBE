@@ -1406,7 +1406,7 @@ describe("Insights", () => {
     });
 
     describe("Stats", () => {
-      test("a made-up miss keeps the streak but stays a miss everywhere else", async () => {
+      test("a made-up miss is a kept day everywhere — streak, rate, misses, headers", async () => {
         await seedArchive([
           habit(dayUtc(-5), true),
           habit(dayUtc(-4), true),
@@ -1421,10 +1421,11 @@ describe("Insights", () => {
         expect(h.currentStreak).toBe(5); // spans the covered day
         expect(h.longestStreak).toBe(5);
         expect(h.madeUpDays).toBe(1);
-        expect(h.completed).toBe(4);
-        expect(h.completionRate).toBe(80); // the miss still counts
-        expect(Object.values(h.missedByDow)).toEqual([1]);
-        expect(res.body.byHeader.Health.missed).toBe(1);
+        expect(h.completed).toBe(5); // covered the next day = kept
+        expect(h.completionRate).toBe(100);
+        expect(h.missedByDow).toEqual({});
+        expect(res.body.byHeader.Health.missed).toBe(0);
+        expect(res.body.byHeader.Health.completed).toBe(5);
         expect(h.recentResults.map((r) => r.madeUp)).toEqual([
           false,
           false,

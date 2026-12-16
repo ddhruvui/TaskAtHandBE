@@ -204,10 +204,12 @@ function openMakeUp(results, today) {
  * Pure: no database access, so the arithmetic stays unit-testable.
  *
  * **Make-ups.** A `habit_makeup` event marks a missed day the user covered
- * before the next scheduled day. It keeps the streak alive (the day counts in
- * `currentStreak`/`longestStreak`) but changes nothing else: the day is still
- * a miss in the completion rate, `missedByDow` and the per-header counts, so
- * those keep telling the truth about what happened on the day.
+ * before the next scheduled day (doing two sessions to cover for the missed
+ * one). A covered day is a **kept** day everywhere in Insights, not just in
+ * the streak: it counts in `completed` and the completion rate, it is not in
+ * `missedByDow`, and the per-header counts move it from missed to completed.
+ * `madeUpDays` and `recentResults[].madeUp` still say which days were covered
+ * late, so the distinction is visible without being held against the user.
  *
  * @param {Array} events  Archive events, oldest first
  * @param {Object} [options]
@@ -249,6 +251,9 @@ function computeStats(events, { vacations = [], today } = {}) {
           dueDate: e.dueDate,
           completed: e.completed,
           vacation: isVacationDay(e.dueDate, vacations),
+          // Kept so a later make-up can move this day's miss in the header it
+          // was counted under (see the habit finalize step).
+          headerName: e.headerName,
         });
         const header = headerBucket(e.headerName);
         if (e.completed) header.completed++;
@@ -402,17 +407,26 @@ function computeStats(events, { vacations = [], today } = {}) {
   const wasPaused = (result) => result.vacation && !result.completed;
   const habitStats = Object.entries(habits).map(([key, h]) => {
     const madeUpDays = makeUps[key] || new Set();
-    const results = h.results.sort(byDueDate).map((r) => ({
-      ...r,
-      madeUp: !r.completed && madeUpDays.has(r.dueDate),
-    }));
+    const results = h.results.sort(byDueDate).map(({ headerName, ...r }) => {
+      // A vacation day cannot be made up (makeUpCandidate refuses it), so a
+      // stray event for one counts for nothing rather than un-pausing it.
+      const madeUp = !r.completed && !r.vacation && madeUpDays.has(r.dueDate);
+      if (madeUp) {
+        // Counted as a miss when its habit_result was read; it was covered.
+        const header = headerBucket(headerName);
+        header.missed--;
+        header.completed++;
+      }
+      return { ...r, madeUp };
+    });
     const pausedDays = countWhere(results, wasPaused);
     const scheduled = results.length - pausedDays;
-    const completed = countWhere(results, wasCompleted);
+    // Kept days: done on the day, or made up before the next scheduled day.
+    const completed = countWhere(results, keepsStreak);
 
     const missedByDow = {};
     for (const r of results) {
-      if (r.completed || wasPaused(r)) continue;
+      if (keepsStreak(r) || wasPaused(r)) continue;
       const dow = DOW_NAMES[new Date(`${r.dueDate}T00:00:00Z`).getUTCDay()];
       missedByDow[dow] = (missedByDow[dow] || 0) + 1;
     }
@@ -569,7 +583,7 @@ const SYSTEM_PROMPT = `You are a personal productivity coach analyzing task-comp
 
 Definitions:
 - "Habits" are tasks scheduled on days of the week (day_of_week). They reset daily and their hit/miss history is the core signal.
-- A habit day the user "made up" (recentResults[].madeUp, counted in madeUpDays) was missed on the day and covered with an extra session before the habit's next scheduled day. It keeps the streak alive, but it is still a miss in completionRate and missedByDow. Treat a make-up as recovery, not as a lapse to scold — but a habit that needs frequent make-ups is drifting off its scheduled days, and that pattern is worth naming.
+- A habit day the user "made up" (recentResults[].madeUp, counted in madeUpDays) was missed on the day and covered the next day by doing it for both days. That is the user's agreed recovery rule: a made-up day is a KEPT day, not a miss. It already counts in completed, completionRate and the streak, and is excluded from missedByDow. NEVER call a made-up day a miss, a break, a lapse or slipping, and never put a habit in habitsSlipping because of made-up days. You may acknowledge a recovery positively ("covered Tuesday the next day").
 - Everything else (one-time dated tasks, day_of_month, day_of_year) are "tasks".
 - A one-time task finished **on or before** the date it was planned for is ON TIME — a success. precomputedStats.oneTimeTasks gives onTimeCount, lateCount and avgSlippageDays (days late, where early and on-the-day completions count as 0), and each entry in .recent carries slippageDays (negative = finished early) plus onTime. Only slippageDays > 0 is slippage: never describe a 0 or negative slippageDays as a slip, a delay or a problem, and don't ask the user to fix it. Credit early and on-the-day completions where the data shows them.
 - "Calls" are people the user must phone on a cadence: "biweekly" means twice a month (periods 1st–14th and 15th–month-end), "monthly" means once a month. The called checkmark resets at each period boundary; a call_result with completed=false means that person was NOT called that period. currentCalls shows the live status for the current period.
