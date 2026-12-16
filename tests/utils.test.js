@@ -1136,6 +1136,7 @@ describe("utils/oncall", () => {
     startMinutes,
     endMinutes,
     shiftMinutes,
+    shiftEndDate,
     shiftsOverlap,
     oldestKeptDate,
   } = require("../src/utils/oncall");
@@ -1175,6 +1176,54 @@ describe("utils/oncall", () => {
         { date: "2026-11-12", start: "09:00", end: "17:00" },
         { date: "2026-11-12", start: "17:00", end: "22:00" },
       ),
+    ).toBe(false);
+  });
+
+  test("shiftMinutes runs across the days to an endDate, and is 0 when it ends first", () => {
+    // Fri 18:00 → Mon 09:00
+    expect(
+      shiftMinutes({ date: "2026-12-18", endDate: "2026-12-21", start: "18:00", end: "09:00" }),
+    ).toBe(3 * 1440 - 540);
+    // An endDate the next day is the same as an overnight shift
+    expect(
+      shiftMinutes({ date: "2026-12-18", endDate: "2026-12-19", start: "22:00", end: "06:00" }),
+    ).toBe(480);
+    // With an endDate on the same day there is no wrap past midnight
+    expect(
+      shiftMinutes({ date: "2026-12-18", endDate: "2026-12-18", start: "22:00", end: "06:00" }),
+    ).toBe(0);
+    expect(
+      shiftMinutes({ date: "2026-12-18", endDate: "2026-12-18", start: "09:00", end: "22:00" }),
+    ).toBe(780);
+  });
+
+  test("shiftEndDate reads endDate, else the day the old wrap rule ends on", () => {
+    expect(
+      shiftEndDate({ date: "2026-12-18", endDate: "2026-12-21", start: "18:00", end: "09:00" }),
+    ).toBe("2026-12-21");
+    expect(shiftEndDate({ date: "2026-12-18", start: "09:00", end: "22:00" })).toBe(
+      "2026-12-18",
+    );
+    expect(shiftEndDate({ date: "2026-12-31", start: "22:00", end: "06:00" })).toBe(
+      "2027-01-01",
+    );
+    expect(shiftEndDate({ date: "2026-12-18", start: "09:00", end: "24:00" })).toBe(
+      "2026-12-18",
+    );
+  });
+
+  test("shiftsOverlap sees a multi-day shift covering the days in between", () => {
+    const weekend = {
+      date: "2026-12-18",
+      endDate: "2026-12-21",
+      start: "18:00",
+      end: "09:00",
+    };
+    expect(
+      shiftsOverlap(weekend, { date: "2026-12-20", start: "10:00", end: "12:00" }),
+    ).toBe(true);
+    expect(
+      shiftsOverlap(weekend, { date: "2026-12-21", start: "09:00", end: "17:00" }),
     ).toBe(false);
   });
 

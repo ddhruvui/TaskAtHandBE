@@ -32,7 +32,7 @@ router.get("/", getAllOnCall);
  *   post:
  *     tags: [OnCall]
  *     summary: Add an on-call shift
- *     description: An end at or before the start runs past midnight; "24:00" means the end of the day. Shifts may not overlap (whatever their type), and a date before yesterday is rejected.
+ *     description: With endDate the shift runs from start on date to end on endDate (one continuous shift that may span days; it must end after it starts). Without endDate, an end at or before the start runs past midnight. "24:00" means the end of the day. Shifts may not overlap (whatever their type), and a shift that ended before yesterday (endDate, else date) is rejected.
  *     requestBody:
  *       required: true
  *       content:
@@ -50,6 +50,11 @@ router.get("/", getAllOnCall);
  *               end:
  *                 type: string
  *                 example: "22:00"
+ *               endDate:
+ *                 type: string
+ *                 nullable: true
+ *                 description: Day the shift ends (YYYY-MM-DD, on or after date)
+ *                 example: "2026-11-18"
  *               type:
  *                 type: string
  *                 enum: [primary, secondary]
@@ -64,7 +69,7 @@ router.get("/", getAllOnCall);
  *             schema:
  *               $ref: '#/components/schemas/OnCall'
  *       400:
- *         description: Validation error (bad date/time/type, start equals end, past date, or an overlap)
+ *         description: Validation error (bad date/time/type, endDate before date, a shift that doesn't end after it starts, past date, or an overlap)
  */
 router.post("/", createOnCall);
 
@@ -94,6 +99,10 @@ router.post("/", createOnCall);
  *                 type: string
  *               end:
  *                 type: string
+ *               endDate:
+ *                 type: string
+ *                 nullable: true
+ *                 description: null makes it a shift that ends on its own date again
  *               type:
  *                 type: string
  *                 enum: [primary, secondary]

@@ -257,7 +257,7 @@ The fresh-start wipe. `POST /restart` empties the four history collections (`Tas
 
 ## tests/oncall.test.js
 
-On-call shifts CRUD — a record kept apart from tasks. Times are local `HH:mm`, an end at or before the start runs past midnight, `"24:00"` is a legal end, shifts may not overlap whatever their type, and a date before yesterday is rejected.
+On-call shifts CRUD — a record kept apart from tasks. Times are local `HH:mm`; with an `endDate` a shift runs across days (one continuous shift), without one an end at or before the start runs past midnight; `"24:00"` is a legal end, shifts may not overlap whatever their type, and a shift that ended before yesterday is rejected.
 
 | Test                                                  | What it checks                                                                 |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -270,8 +270,18 @@ On-call shifts CRUD — a record kept apart from tasks. Times are local `HH:mm`,
 | rejects a date before yesterday                       | Two days ago → 400 "past"                                                      |
 | rejects an overlap, whatever the type                 | A secondary shift inside a primary one → 400 "overlaps"                        |
 | rejects an overlap with yesterday's overnight shift   | `22:00`–`06:00` then `05:00`–`09:00` next day → 400                            |
+| stores endDate as null on a shift that ends on its own day | No `endDate` sent → stored `null`                                         |
+| creates one continuous multi-day shift with an endDate | `date`→`endDate` `18:00`–`09:00` → 201 with every field stored               |
+| accepts an endDate the next day for an overnight shift | `22:00`–`06:00` ending the next day → 201                                     |
+| rejects endDate %o                                    | Malformed `endDate`, one before `date`, and a same-day `endDate` that doesn't end after the start → 400 |
+| accepts a multi-day shift that started days ago and is still running | Started 3 days ago, ends tomorrow → 201                         |
+| rejects a multi-day shift that ended before yesterday | `endDate` two days ago → 400 "past"                                            |
+| rejects a shift on a day a multi-day shift already covers | A shift inside a Fri–Mon shift → 400 "overlaps"; right after it ends → 201 |
 | allows back-to-back shifts                            | `09:00`–`17:00` then `17:00`–`22:00` → both 201                                |
 | lists shifts from yesterday onward, by date then start | `GET /oncall` hides older rows and sorts by `date`, `start`                   |
+| lists a multi-day shift that started days ago while it runs | Listed by its `endDate`; one whose `endDate` passed is hidden            |
+| sets and clears endDate                               | `PUT { endDate }` makes it multi-day; `PUT { endDate: null }` clears it       |
+| rejects moving date past the shift's endDate          | `PUT { date }` after the stored `endDate` → 400                               |
 | updates only the fields sent                          | `PUT { type }` leaves times alone                                              |
 | validates the resulting shift, not just the fields sent | `PUT { end }` equal to the stored start → 400                               |
 | does not count the shift as overlapping itself        | Shortening a shift → 200                                                       |
@@ -694,6 +704,7 @@ Tests every step of the cron job using direct `runCron()` calls with a date over
 | does not double-log call_result when cron re-runs for the same date | Step 8: two runs on `2026-03-15` → still exactly one `call_result` event (idempotency guard) |
 | logs no call_result mid-month                                   | Step 8: run on `2026-03-10` → zero `call_result` events                        |
 | deletes shifts dated before yesterday, keeps yesterday onward   | Step 12: run on `2026-11-17` → shifts on 11-14/11-15 deleted (`onCallPruned: 2`), 11-16 (may still be running overnight) and 11-17 kept |
+| keeps a multi-day shift until its endDate, however long ago it started | Step 12 on `2026-11-17`: shifts ending 11-18 and 11-16 kept, one ending 11-15 deleted (`onCallPruned: 1`) |
 | is a no-op when nothing has ended                               | Step 12: a future shift survives, `onCallPruned: 0`                            |
 | leaves tasks untouched                                          | Step 12: pruning a shift never touches headers or tasks                        |
 
@@ -1244,4 +1255,7 @@ The arithmetic behind every vacation rule, shared by the live stats and the perm
 | endMinutes also accepts "24:00"                       | `"24:00"` → 1440                                                     |
 | shiftMinutes handles same-day, overnight, end-of-day and empty shifts | 780 / 480 / 900 / 1440 / 0                           |
 | shiftsOverlap compares across midnight and treats touching as no overlap | Overnight vs next-morning clash; back-to-back is fine |
+| shiftMinutes runs across the days to an endDate, and is 0 when it ends first | Fri 18:00 → Mon 09:00; next-day `endDate` = overnight; same-day `endDate` never wraps |
+| shiftEndDate reads endDate, else the day the old wrap rule ends on | `endDate`; same day; overnight across New Year; `24:00` stays on its day |
+| shiftsOverlap sees a multi-day shift covering the days in between | A shift mid-weekend clashes; one starting as it ends doesn't |
 | oldestKeptDate is yesterday, across a month boundary  | `2026-03-01` → `2026-02-28`                                          |

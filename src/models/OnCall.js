@@ -2,11 +2,29 @@ const BaseModel = require("./BaseModel");
 const { shiftsOverlap } = require("../utils/oncall");
 
 /**
- * An on-call shift: `{ date, start, end, type, note, createdAt, updatedAt }`.
+ * Mongo filter for the shifts kept from a day on: a row with an `endDate` is
+ * matched on it, so a multi-day shift stays while it runs. A row stored
+ * without one keeps the rule it always had — matched on `date` — since it
+ * ends at most a day later, which `oldestKeptDate` already allows for.
+ * @param {string} day  "YYYY-MM-DD"
+ */
+function keptFrom(day) {
+  return {
+    $or: [{ endDate: { $gte: day } }, { endDate: null, date: { $gte: day } }],
+  };
+}
+
+/**
+ * An on-call shift:
+ * `{ date, start, end, endDate, type, note, createdAt, updatedAt }`.
  *
  * `date` is the "YYYY-MM-DD" day the shift starts, `start`/`end` are "HH:mm"
- * in the user's local time (an end at or before the start runs past midnight;
- * "24:00" means the end of `date`), and `type` is "primary" or "secondary".
+ * in the user's local time ("24:00" means the end of its day), and `type` is
+ * "primary" or "secondary". `endDate` is the day the shift ends on — one
+ * continuous shift may span days ("Fri 18:00 → Mon 09:00"). It is `null` on
+ * shifts stored before multi-day shifts existed, which end on `date` (or the
+ * next day when the end is at or before the start). Read the end through
+ * `shiftEndDate` in utils/oncall, never `endDate` directly.
  *
  * **On-call is recorded separately and never affects tasks.** Nothing in the
  * cron, archive, stats or insights reads this collection — the only thing the
@@ -21,14 +39,15 @@ class OnCall extends BaseModel {
   static sortBy = { date: 1, start: 1 };
 
   /**
-   * Shifts whose `date` is on or after a day, chronological.
+   * Shifts that end on or after a day — including a multi-day shift that
+   * started earlier and is still running — chronological.
    * @param {string} fromDate  "YYYY-MM-DD"
    * @returns {Promise<Array>}
    */
   static async findFrom(fromDate) {
     const collection = await this.getCollection();
     return collection
-      .find({ date: { $gte: fromDate } })
+      .find(keptFrom(fromDate))
       .sort(this.sortBy)
       .toArray();
   }
@@ -43,6 +62,7 @@ class OnCall extends BaseModel {
       date: data.date,
       start: data.start,
       end: data.end,
+      endDate: data.endDate || null,
       type: data.type || "primary",
       note: data.note || "",
       ...this.timestamps(),
@@ -77,13 +97,16 @@ class OnCall extends BaseModel {
   }
 
   /**
-   * Delete every shift dated before a day — cron step 12.
-   * @param {string} date  "YYYY-MM-DD"; rows with an earlier `date` go
+   * Delete every shift that ended before a day — cron step 12. A multi-day
+   * shift is kept until its `endDate` passes, however long ago it started.
+   * @param {string} date  "YYYY-MM-DD"; shifts ending earlier go
    * @returns {Promise<number>} shifts deleted
    */
   static async pruneBefore(date) {
     const collection = await this.getCollection();
-    const result = await collection.deleteMany({ date: { $lt: date } });
+    const result = await collection.deleteMany({
+      $nor: [keptFrom(date)],
+    });
     return result.deletedCount;
   }
 }

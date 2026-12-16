@@ -1338,6 +1338,27 @@ describe("Cron Job", () => {
       expect(await remainingDates()).toEqual(["2026-11-16", "2026-11-17"]);
     });
 
+    test("keeps a multi-day shift until its endDate, however long ago it started", async () => {
+      const db = await getDatabase();
+      await db.collection("OnCalls-Test").deleteMany({});
+      await db.collection("OnCalls-Test").insertMany([
+        // Started a week ago, ends tomorrow — still running
+        { date: "2026-11-10", endDate: "2026-11-18", start: "18:00", end: "09:00" },
+        // Ended on Nov 16 (yesterday) — may still be running locally
+        { date: "2026-11-12", endDate: "2026-11-16", start: "18:00", end: "09:00" },
+        // Ended on Nov 15 — gone
+        { date: "2026-11-13", endDate: "2026-11-15", start: "18:00", end: "09:00" },
+      ]);
+
+      const res = await request(app)
+        .post("/cron/run")
+        .send({ date: "2026-11-17" })
+        .expect(200);
+
+      expect(res.body.onCallPruned).toBe(1);
+      expect(await remainingDates()).toEqual(["2026-11-10", "2026-11-12"]);
+    });
+
     test("is a no-op when nothing has ended", async () => {
       await seedShifts(["2026-11-20"]);
       const res = await request(app)
