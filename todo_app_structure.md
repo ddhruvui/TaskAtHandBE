@@ -305,7 +305,7 @@ a project is backfilled, and a header pointing at a deleted project has its
   "shortTasks": ["string (pointer line)"],
   "longTasks": ["string (pointer line)"],
   "notes": "string (free-form, may contain \\n)",
-  "unsorted": [{ "taskId": "string", "text": "string" }],
+  "unsorted": [{ "taskId": "string", "text": "string", "header": "string | null", "notes": "string" }],
   "capturedTaskIds": ["string"],
   "createdAt": "ISO string",
   "updatedAt": "ISO string"
@@ -320,13 +320,34 @@ a project is backfilled, and a header pointing at a deleted project has its
   `JOURNAL_TIMEZONE`, default `America/New_York`). A repeating task
   (`day_of_week`, `day_of_month`, `day_of_year`) or one under "One Step At A
   Time" is appended to `habits`; anything else is pushed onto `unsorted`
-  (`{ taskId, text }`) until `POST /journal/:date/sort` files it under
-  `shortTasks` / `longTasks` or drops it. `capturedTaskIds` makes the capture
+  (`{ taskId, text, header, notes }` — `header` is the header it was done
+  under, `notes` the task's notes capped at 2000 chars; entries captured
+  before the AI summary existed have only `taskId`/`text`) until `POST
+  /journal/:date/sort` files it under `shortTasks` / `longTasks` or drops it,
+  or `POST /journal/:date/summary` summarises the whole tray. `capturedTaskIds` makes the capture
   once-per-day (un-tick + re-tick adds nothing), captured lines are plain
   lines afterwards (un-ticking leaves them), the name's marker characters are
   escaped, and the capture never throws — a journal failure never fails the
   task update. `unsorted`/`capturedTaskIds` are server-owned; `PUT
   /journal/:date` never touches them.
+- **The tray can be summarised by AI** (`journalSummaryService`, `POST
+  /journal/:date/summary`). Every `unsorted` entry is grouped by its `header`
+  (a project's tasks live under a header named after it; first-appearance
+  order; legacy entries are looked up from the live task, then its
+  `task_completed` archive event, else an `Other` group that goes last) and
+  the model writes a few plain-language lines per group. Grouping, the line
+  budget per group (1 line up to 3 tasks, 2 up to 8, 3 up to 15, else 4), the
+  line format and the fallback are exact JS — the model only writes prose.
+  `JournalPage.fileSummary(date, taskIds, lines)` then appends
+  `__<Header>__:` + the group's sentences to `shortTasks` and pulls exactly
+  the summarised `taskIds` from `unsorted` in one write, so a task captured
+  mid-call stays in the tray. A group the model skips keeps its task names as
+  its lines — the tray is emptied, so nothing done may vanish. Goal habits
+  and repeating tasks are never in the tray and are never summarised. The
+  model is the insight report's (`insightModel()`, i.e. `GEMINI_MODEL`),
+  asked up to three times with per-attempt time limits (100 s, 60 s, 40 s);
+  the service retries itself because the SDK's own retry fails on a 503. No
+  attempt answering → `{ busy: true }` → 503, page untouched.
 - Keyed by `date`, not id: the routes take `/journal/:date`, `PUT` is an
   atomic upsert (`findOneAndUpdate` with `upsert`), and the model ensures a
   unique index on `date`, so there is one document per day.
@@ -1564,6 +1585,15 @@ an invalid date or field.
 with the page (the unsorted entry moved onto that list, or dropped; an emptied
 page is deleted and the blank page returned). **400** on an invalid date,
 missing `taskId` or another `to`; **404** when that task isn't waiting there.
+
+#### `POST /journal/:date/summary`
+
+No body → **200** `{ page, lines }`: every done task in the tray summarised by
+AI, grouped by header/project, appended to `shortTasks` as `__<Header>__:`
+lines each followed by its sentences, and the tray emptied of them. **400** on
+an invalid date or when nothing is waiting; **503** without `GEMINI_API_KEY`
+or when the model stays busy; **500** when the model rejects the request. The
+page is unchanged on every error.
 
 #### `DELETE /journal/:date`
 

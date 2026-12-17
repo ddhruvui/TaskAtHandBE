@@ -1,4 +1,5 @@
 const JournalPage = require("../models/JournalPage");
+const { summariseDoneTasks } = require("../services/journalSummaryService");
 const { route, requireFound } = require("../utils/http");
 const {
   ValidationError,
@@ -130,6 +131,39 @@ const sortJournalTask = route(
 );
 
 /**
+ * POST /journal/:date/summary
+ * Summarise every done task waiting in the page's `unsorted` tray with AI:
+ * grouped by header (a project's tasks sit under its own header), a few
+ * plain-language lines per group, appended to `shortTasks` as an underlined
+ * `__Header__:` line followed by its sentences. The summarised tasks leave
+ * the tray. 400 when nothing is waiting; 503 without `GEMINI_API_KEY` or
+ * when the model stays unreachable — in both cases nothing is changed.
+ */
+const summariseJournalPage = route(
+  { action: "summarising journal page", failure: "Failed to summarise done tasks" },
+  async (req, res) => {
+    const date = journalDate(req.params.date);
+    const nothingWaiting = "No done tasks are waiting to be summarised on this day";
+    const page = await JournalPage.findByDate(date);
+    if (!page || !(page.unsorted || []).length) throw new ValidationError(nothingWaiting);
+    if (!process.env.GEMINI_API_KEY) {
+      return res
+        .status(503)
+        .json({ error: "GEMINI_API_KEY is not configured on the server" });
+    }
+
+    const result = await summariseDoneTasks(date);
+    if (!result) throw new ValidationError(nothingWaiting);
+    if (result.busy) {
+      return res.status(503).json({
+        error: "The AI model is busy right now — nothing was changed. Try again in a minute.",
+      });
+    }
+    res.json(result);
+  },
+);
+
+/**
  * DELETE /journal/:date
  * Clear a day's page.
  */
@@ -147,5 +181,6 @@ module.exports = {
   getJournalPage,
   saveJournalPage,
   sortJournalTask,
+  summariseJournalPage,
   deleteJournalPage,
 };
