@@ -201,11 +201,7 @@ interface JournalPage {
   shortTasks: string[]; // Pointer lines, in order
   longTasks: string[]; // Pointer lines, in order
   notes: string; // Free-form text, may contain "\n"
-  // Done tasks waiting to be filed as short/long, or summarised together.
-  // `header` is the header the task was done under and `notes` its notes when
-  // ticked (capped at 2000 chars) — what the AI summary groups by and reads.
-  // Entries captured before the summary existed have neither.
-  unsorted: { taskId: string; text: string; header?: string | null; notes?: string }[];
+  unsorted: { taskId: string; text: string }[]; // Done tasks waiting to be filed as short/long
   capturedTaskIds: string[]; // Tasks already captured on this page (dedupe)
   createdAt: string | null; // ISO 8601 timestamp (null on a blank page)
   updatedAt: string | null; // ISO 8601 timestamp (null on a blank page)
@@ -217,8 +213,7 @@ and insights**, and nothing written carries from one page to the next. The
 one link to tasks: a task ticked done (`PUT /tasks/:id` with `done: true`) is
 captured on that day's page — a repeating task or goal habit as a line under
 `habits`, anything else into `unsorted` until the user files it as a short or
-long task (`POST /journal/:date/sort`) or has the whole tray summarised by AI
-(`POST /journal/:date/summary`). Captured lines are plain, editable
+long task (`POST /journal/:date/sort`). Captured lines are plain, editable
 lines; un-ticking the task leaves them. Lines and notes are plain strings
 with inline formatting markers the clients render: `**bold**`,
 `__underline__`, `~~strike~~`; a backslash escapes a marker character
@@ -1423,76 +1418,6 @@ page returned.
 **Response `200`:** the page after the move. **Error `400`:** invalid date,
 missing `taskId`, or another `to` (`'to must be one of "shortTasks", "longTasks", "skip"'`).
 **Error `404`:** that task isn't waiting on that day.
-
-### `POST /journal/:date/summary`
-
-Summarises **every** done task waiting in the page's `unsorted` tray with AI
-and files the summary. No request body.
-
-The tasks are grouped by the header they were done under — a project's tasks
-sit under a header named after the project, so this is "by header or project"
-— in the order each header first appears in the tray. For each group the
-model writes the fewest concise, plain-language lines that cover what was
-done (a line budget is set per group from its task count: 1 line for up to 3
-tasks, 2 for up to 8, 3 for up to 15, 4 beyond). The lines are appended to
-`shortTasks`: an underlined heading line `__<Header>__:` followed by that
-group's sentences. The summarised tasks leave `unsorted`; a task ticked done
-while the model was writing stays there for the next run.
-
-```json
-{
-  "page": {
-    "_id": "6b22ce028ae614ad570e11aa",
-    "date": "2026-12-16",
-    "habits": ["Morning walk"],
-    "shortTasks": [
-      "__Kitchen Organizer__:",
-      "Spreadsheet downloads now open correctly in Excel, with clean numbers.",
-      "__Visa__:",
-      "Contacted both Priya and the law firm about premium processing."
-    ],
-    "longTasks": [],
-    "notes": "",
-    "unsorted": [],
-    "capturedTaskIds": ["…"],
-    "createdAt": "2026-12-16T17:40:00.000Z",
-    "updatedAt": "2026-12-17T02:00:00.000Z"
-  },
-  "lines": [
-    "__Kitchen Organizer__:",
-    "Spreadsheet downloads now open correctly in Excel, with clean numbers.",
-    "__Visa__:",
-    "Contacted both Priya and the law firm about premium processing."
-  ]
-}
-```
-
-Rules:
-
-- **Goal habits and repeating tasks are never summarised** — they never reach
-  the tray (`captureDone` writes them to `habits`). A hand-edited tray entry
-  whose `header` is "One Step At A Time" is skipped and left in the tray.
-- The group comes from the entry's stored `header`. An entry captured before
-  that field existed is looked up: the live task's header, else the
-  `headerName` of its `task_completed` archive event, else the group `Other`
-  (always last).
-- The model is sent each group's task names and notes (markers stripped, 600
-  chars per task) and nothing else. Its lines are single-line, capped at 4 per
-  group and 400 characters each, and marker characters in them are escaped.
-- **Nothing done is ever lost:** a group the model skips or returns no lines
-  for keeps its task names as its lines.
-- Written by the same model as the insight report (`GEMINI_MODEL`, default
-  `gemini-3.7-flash`), asked up to three times, each attempt with its own
-  time limit (100 s, 60 s, 40 s). That model is slow: expect 45 s to 2 min
-  for a full day, and about three and a half minutes before it gives up.
-
-**Response `200`:** `{ page, lines }` — the page after the write and the lines
-that were appended. **Error `400`:** invalid date, or
-`"No done tasks are waiting to be summarised on this day"`. **Error `503`:**
-`"GEMINI_API_KEY is not configured on the server"`, or — when no attempt got
-an answer — `"The AI model is busy right now — nothing was changed. Try again
-in a minute."`. **Error `500`:** the model rejected the request (bad key,
-unknown model). The page is unchanged on every error.
 
 ### `DELETE /journal/:date`
 

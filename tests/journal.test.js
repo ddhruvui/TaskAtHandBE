@@ -289,35 +289,11 @@ describe("Journal capture of done tasks", () => {
     await tick(undated);
     const page = (await request(app).get("/journal/2026-12-04")).body;
     expect(page.unsorted).toEqual([
-      { taskId: id, text: "Call the bank", header: "Home", notes: "" },
-      { taskId: undated, text: "Fix tap", header: "Home", notes: "" },
+      { taskId: id, text: "Call the bank" },
+      { taskId: undated, text: "Fix tap" },
     ]);
     expect(page.shortTasks).toEqual([]);
     expect(page.habits).toEqual([]);
-  });
-
-  test("a tray entry remembers the header it was done under and the task's notes", async () => {
-    const project = await request(app).post("/headers").send({ name: "Kitchen Organizer" }).expect(201);
-    const res = await request(app)
-      .post("/tasks")
-      .send({ headerId: project.body._id, name: "Fix export", notes: "**Seen:** broken rows" })
-      .expect(201);
-    await tick(res.body._id);
-    const long = await request(app)
-      .post("/tasks")
-      .send({ headerId: headerId, name: "Long one", notes: "n".repeat(2500) })
-      .expect(201);
-    await tick(long.body._id);
-    const page = (await request(app).get("/journal/2026-12-04")).body;
-    expect(page.unsorted[0]).toEqual({
-      taskId: res.body._id,
-      text: "Fix export",
-      header: "Kitchen Organizer",
-      notes: "**Seen:** broken rows",
-    });
-    // Notes are context for the AI summary, not a copy of the task: capped.
-    expect(page.unsorted[1].header).toBe("Home");
-    expect(page.unsorted[1].notes).toHaveLength(2000);
   });
 
   test("capture goes onto the page for the journalDate sent", async () => {
@@ -351,7 +327,7 @@ describe("Journal capture of done tasks", () => {
       .put("/journal/2026-12-04")
       .send({ habits: [], shortTasks: [], longTasks: [], notes: "" })
       .expect(200);
-    expect(res.body.unsorted).toEqual([{ taskId: id, text: "Call the bank", header: "Home", notes: "" }]);
+    expect(res.body.unsorted).toEqual([{ taskId: id, text: "Call the bank" }]);
   });
 
   test("escapes formatting characters in task names", async () => {
