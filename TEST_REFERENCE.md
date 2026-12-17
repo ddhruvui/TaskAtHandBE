@@ -307,6 +307,7 @@ Journal pages — one per day, keyed by `date`, kept apart from tasks. Nothing c
 | keeps one document per day across saves               | Two saves of the same day → one document                                       |
 | pages for different days are independent (nothing carries over) | Writing yesterday leaves today blank                                |
 | trims lines, joins newlines and drops blank lines     | `"  Walk  "`, `""`, `"   "`, `"Line\nbreak"` → `["Walk", "Line break"]`       |
+| keeps up to two leading tabs as a line's nesting level | `"\t Web  "` → `"\tWeb"`, `"\t\tDates"` kept, four tabs cut to two, a tabs-only line dropped, `"\tLine\nbreak"` → `"\tLine break"` |
 | normalises CRLF and trims trailing space in notes     | `"One\r\nTwo\n\n  "` → `"One\nTwo"`                                          |
 | stores formatting markers verbatim                    | `**`, `__`, `~~` and backslash escapes are not touched                         |
 | deletes the page when it is saved empty               | Emptying every section → blank page returned, document deleted                |

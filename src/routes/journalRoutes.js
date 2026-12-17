@@ -72,7 +72,7 @@ router.get("/:date", getJournalPage);
  *   put:
  *     tags: [Journal]
  *     summary: Save the journal page for a day
- *     description: Upsert. Only the fields sent are changed. List lines are trimmed, newlines in a line become spaces and blank lines are dropped. A page left with no lines and no notes is deleted and the blank page returned.
+ *     description: Upsert. Only the fields sent are changed. List lines are trimmed, newlines in a line become spaces and blank lines are dropped; up to two leading tab characters are kept as the line's nesting level (1 = numbered under the line above, 2 = lettered). A page left with no lines and no notes is deleted and the blank page returned.
  *     parameters:
  *       - in: path
  *         name: date
