@@ -12,9 +12,6 @@ const GOAL_HABIT_HEADER = "One Step At A Time";
 /** ECD types that repeat — a done task with one of these is a habit. */
 const REPEATING_ECD_TYPES = ["day_of_week", "day_of_month", "day_of_year"];
 
-/** How much of a task's notes a tray entry keeps (context for the summary). */
-const MAX_CAPTURED_NOTES = 2000;
-
 /** Days are the user's; without a client date, this zone decides "today". */
 const DEFAULT_TIMEZONE = "America/New_York";
 
@@ -37,11 +34,6 @@ const DEFAULT_TIMEZONE = "America/New_York";
  * does not add a line twice. Captured lines are plain lines afterwards —
  * editing, deleting or un-ticking never touches the link again.
  *
- * A tray entry also remembers the header it was done under and the task's
- * notes (`{ taskId, text, header, notes }`), so the AI summary
- * (`journalSummaryService`, filed by `fileSummary`) can group by header and
- * still works after the nightly cron has deleted the done task.
- *
  * Nothing is ever carried from one page to the next, and the cron never
  * touches journal pages. A page left with no content (lines, notes or
  * unsorted tasks) is deleted rather than stored empty, so "a document exists
@@ -55,8 +47,6 @@ class JournalPage extends BaseModel {
   static LIST_FIELDS = LIST_FIELDS;
 
   static SORT_TARGETS = SORT_TARGETS;
-
-  static GOAL_HABIT_HEADER = GOAL_HABIT_HEADER;
 
   /** Collection names whose unique `date` index has been ensured. */
   static indexed = new Map();
@@ -197,10 +187,8 @@ class JournalPage extends BaseModel {
 
   /**
    * Record a task that was just marked done on the page for `date`. A habit
-   * becomes a line under `habits`; anything else goes into `unsorted`, with
-   * the header it was done under and its notes alongside (what the AI summary
-   * groups by and reads). A task already captured that day is ignored.
-   * **Never throws** — a journal
+   * becomes a line under `habits`; anything else goes into `unsorted`. A task
+   * already captured that day is ignored. **Never throws** — a journal
    * failure must not fail the task update that triggered it.
    * @returns {Promise<"habits"|"unsorted"|null>} where it went, or null
    */
@@ -221,16 +209,10 @@ class JournalPage extends BaseModel {
 
       // 2. Append, unless this task was already captured today.
       const target = this.isHabitTask(task, headerName) ? "habits" : "unsorted";
-      const entry = {
-        taskId,
-        text,
-        header: headerName || null,
-        notes: String(task.notes || "").slice(0, MAX_CAPTURED_NOTES),
-      };
       const result = await collection.updateOne(
         { date, capturedTaskIds: { $ne: taskId } },
         {
-          $push: target === "habits" ? { habits: text } : { unsorted: entry },
+          $push: target === "habits" ? { habits: text } : { unsorted: { taskId, text } },
           $addToSet: { capturedTaskIds: taskId },
           $set: { updatedAt: now },
         },
@@ -264,29 +246,6 @@ class JournalPage extends BaseModel {
       return this.blank(date);
     }
     return updated;
-  }
-
-  /**
-   * File an AI summary: append its lines to `shortTasks` and take the tasks
-   * it covers out of `unsorted`, in one write. Tasks captured after the
-   * summary was started are not in `taskIds`, so they stay in the tray.
-   * @param {string} date
-   * @param {string[]} taskIds  the tray entries the summary covers
-   * @param {string[]} lines    the summary, already as journal lines
-   * @returns {Promise<Object|null>} the page after the write, or null when
-   *   the page no longer exists
-   */
-  static async fileSummary(date, taskIds, lines) {
-    const collection = await this.getCollection();
-    return collection.findOneAndUpdate(
-      { date },
-      {
-        $pull: { unsorted: { taskId: { $in: taskIds } } },
-        $push: { shortTasks: { $each: lines } },
-        $set: { updatedAt: this.stamp() },
-      },
-      { returnDocument: "after" },
-    );
   }
 
   /**
