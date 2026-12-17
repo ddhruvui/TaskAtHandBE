@@ -167,12 +167,23 @@ const options = {
             unsorted: {
               type: "array",
               description:
-                "Done tasks waiting to be filed as a short or long task (POST /journal/{date}/sort)",
+                "Done tasks waiting to be filed as a short or long task (POST /journal/{date}/sort) or summarised together (POST /journal/{date}/summary)",
               items: {
                 type: "object",
                 properties: {
                   taskId: { type: "string" },
                   text: { type: "string", example: "Call the bank" },
+                  header: {
+                    type: "string",
+                    nullable: true,
+                    description:
+                      "The header the task was done under (what POST /journal/{date}/summary groups by). Absent on entries captured before the summary existed.",
+                    example: "Finances",
+                  },
+                  notes: {
+                    type: "string",
+                    description: "The task's notes when it was ticked (context for the summary)",
+                  },
                 },
               },
             },

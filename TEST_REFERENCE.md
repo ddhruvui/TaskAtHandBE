@@ -331,7 +331,8 @@ Ticking a task done (`PUT /tasks/:id { done: true, journalDate }`) writes it int
 | a repeating task ticked done becomes a habit line     | `day_of_week` task → `habits`, nothing unsorted, id in `capturedTaskIds`       |
 | a %s task is a habit too                              | `day_of_month` and `day_of_year` tasks → `habits`                              |
 | a task under One Step At A Time is a habit            | Goal-habit header → `habits` whatever the ECD                                  |
-| a one-time task waits in the unsorted tray            | Dated and undated tasks → `unsorted` as `{ taskId, text }`, in tick order      |
+| a one-time task waits in the unsorted tray            | Dated and undated tasks → `unsorted` as `{ taskId, text, header, notes }`, in tick order |
+| a tray entry remembers the header it was done under and the task's notes | `header` is the task's header name, `notes` its notes verbatim; notes longer than 2000 chars are cut to 2000 |
 | capture goes onto the page for the journalDate sent   | The page for `journalDate`, not another day                                    |
 | appends to a page that already has writing            | Existing lines and notes kept; habit appended                                  |
 | un-ticking leaves the line, re-ticking does not add it twice | Line stays after undo; second tick is a no-op                           |
@@ -346,6 +347,48 @@ Ticking a task done (`PUT /tasks/:id { done: true, journalDate }`) writes it int
 | skip drops it, and deletes a page left empty          | `to: "skip"` on an otherwise empty page → blank page, no document              |
 | 404 when the task isn't waiting on that day           | Already filed, or another day → 404                                            |
 | rejects %j                                            | Missing `taskId`, unknown `to` → 400                                           |
+
+---
+
+## tests/journal-summary.test.js
+
+The AI summary of a journal page's done tasks (`src/services/journalSummaryService.js`, `POST /journal/:date/summary`). `@google/genai` is replaced with `jest.mock` — `mockCreate` stands in for `client.interactions.create`, so no test reaches the Gemini API — and `retry.delaysMs` is zeroed so the attempt plan runs without waiting.
+
+### Journal summary — grouping and line format (unit)
+
+| Test                                                  | What it checks                                                                 |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
+| plainName removes the escapes a captured task name carries | `\_`, `\*`, `\~`, `\\` in a tray line read back as the original task name; `undefined` → `""` |
+| notesForModel drops formatting markers, collapses whitespace and caps the length | `**`/`__` removed, newlines → one space, 600 chars + `…` |
+| groups by header in the order each header first appears | Two headers interleaved → two groups, first-appearance order, tasks in tray order, notes cleaned |
+| leaves out One Step At A Time and puts header-less tasks in Other, last | Goal-habit entry dropped, blank names dropped, `header: null` → `Other` after the named groups |
+| modelInput numbers the groups, sets each one's line budget and sends notes only when there are any | `{ id, name, maxLines, tasks }`; a task without notes has no `notes` key |
+| lineBudget: %i done tasks may take %i line(s)         | 1–3 → 1, 4–8 → 2, 9–15 → 3, 16+ → 4                                            |
+| writes an underlined heading line, then the group's sentences | `__<Header>__:` then the model's lines, per group; a `_` in the header name is escaped |
+| escapes marker characters, joins line breaks and strips bullets | `**`/`_` escaped, `\n` → space, leading `- ` removed, blank and non-string lines dropped |
+| a group the model skipped or left empty keeps its task names | Missing group, `lines: []` and a `null` answer all fall back to the task names |
+| ignores ids it never sent and repeats of an id        | Unknown id discarded; the first answer for an id wins                          |
+| caps a group at four lines and a line at 400 characters | 10 lines → 4 (+ heading); a 900-char line → 400 ending in `…`                |
+
+### POST /journal/:date/summary
+
+| Test                                                  | What it checks                                                                 |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
+| files a summary grouped by header and empties the tray | Three ticked tasks under two headers → `{ page, lines }`; lines appended after existing short tasks, notes kept, `unsorted` empty, `capturedTaskIds` unchanged — and stored, not just returned |
+| sends the model each group's task names and notes, with a JSON schema | Request `input` is `{ groups: [{ id, name, maxLines, tasks }] }` with unescaped names and marker-free notes; JSON `response_format` with the schema; the plain-language system prompt; `insightModel()` (the report's `GEMINI_MODEL`) and no `generation_config` |
+| habits are never summarised — they are not in the tray | A "One Step At A Time" task and a repeating task go to `habits`; only the one-time task reaches the model |
+| a group the model leaves out keeps its task names, so nothing done is lost | Model answers one of two groups → the other is filed as its task names; tray still emptied |
+| a task ticked while the model is writing stays in the tray | A task captured during the model call is not pulled from `unsorted` |
+| looks the header up from the live task                | A legacy `{ taskId, text }` entry is grouped under its task's header, with the task's notes |
+| falls back to the archive once the task is gone, then to Other | Task deleted → `headerName` of its `task_completed` event; no event → `__Other__:`, last |
+| 400 when no done tasks are waiting, without calling the model | No page, and a page with lines but an empty tray → 400; model not called; page unchanged |
+| rejects an invalid date                               | `/journal/2026-02-30/summary` → 400                                            |
+| 503 without GEMINI_API_KEY, and the tray is left alone | No key → 503 naming the key; model not called; `unsorted` intact              |
+| a busy model is retried, and the summary still lands  | A 503 and the SDK's "unusable" retry error, then an answer → 200 after 3 calls |
+| an attempt that never answers is given up on, and the next one is used | A hung first attempt is aborted at its `timeoutMs` (its `fetchOptions.signal` fires) and the second attempt's answer is filed |
+| 503 when the model stays busy, and the tray is left alone | Three 429s → 503 "busy right now — nothing was changed"; `unsorted` and `shortTasks` untouched |
+| an answer with no text counts as a failed attempt, not an empty summary | Empty `output_text` three times → 503; tray intact                |
+| a request the model rejects answers 500 at once, with no retry | A 400 → 500 `{ error, message }` after 1 call; page untouched |
 
 ---
 
