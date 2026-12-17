@@ -161,7 +161,12 @@ const options = {
             },
             date: { type: "string", example: "2026-12-04" },
             habits: { type: "array", items: { type: "string" }, example: ["**Dhun** - 100ct"] },
-            shortTasks: { type: "array", items: { type: "string" }, example: ["Call the bank"] },
+            shortTasks: {
+              type: "array",
+              items: { type: "string" },
+              description: "Pointer lines; up to two leading tabs give a line's nesting level",
+              example: ["Call the bank", "\tAsk about fees"],
+            },
             longTasks: { type: "array", items: { type: "string" }, example: ["Finish tax documents"] },
             notes: { type: "string", example: "Quiet day. ~~Gym~~ moved to tomorrow." },
             unsorted: {

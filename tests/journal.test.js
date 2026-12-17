@@ -121,6 +121,14 @@ describe("Journal pages", () => {
       expect(res.body.habits).toEqual(["Walk", "Line break"]);
     });
 
+    test("keeps up to two leading tabs as a line's nesting level", async () => {
+      const res = await request(app)
+        .put("/journal/2026-12-04")
+        .send({ shortTasks: ["Project", "\t Web  ", "\t\tDates", "\t\t\t\tToo deep", "\t\t  ", "\tLine\nbreak"] })
+        .expect(200);
+      expect(res.body.shortTasks).toEqual(["Project", "\tWeb", "\t\tDates", "\t\tToo deep", "\tLine break"]);
+    });
+
     test("normalises CRLF and trims trailing space in notes", async () => {
       const res = await request(app)
         .put("/journal/2026-12-04")

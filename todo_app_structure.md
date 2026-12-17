@@ -334,7 +334,11 @@ a project is backfilled, and a header pointing at a deleted project has its
   `__underline__`, `~~strike~~`, `\` escapes a marker character. The server
   stores them verbatim and never parses them.
 - Lines are trimmed, inner newlines become spaces and blank lines are dropped
-  (the clients keep an empty line on screen to type into). Notes get CRLF → LF
+  (the clients keep an empty line on screen to type into). **Nesting**: a
+  line may start with up to two tab characters, its level under the line
+  above (clients: "–", then "1.", then "a.", numbering restarting per parent);
+  those leading tabs survive the trim, extras are cut to two, and a line that
+  is only tabs is dropped. Notes get CRLF → LF
   and a trailing trim. Limits: 200 lines × 2000 chars per list, 20000-char notes.
 - **A page with no lines, no notes and nothing unsorted is not stored**: saving it empty deletes
   the document, and `GET /journal/:date` answers a blank page (`_id: null`) for

@@ -13,6 +13,8 @@ const {
 const MAX_LINES = 200;
 const MAX_LINE_LENGTH = 2000;
 const MAX_NOTES_LENGTH = 20000;
+/** Deepest nesting a line can have: "–" (0), then "1." (1), then "a." (2). */
+const MAX_INDENT = 2;
 
 /** A real calendar day in "YYYY-MM-DD" form (rejects 2026-02-30). */
 function journalDate(value, label = "Journal date") {
@@ -30,6 +32,9 @@ function journalDate(value, label = "Journal date") {
  * A list of pointer lines, when present. Lines are single-line strings:
  * newlines become spaces, ends are trimmed and blank lines are dropped (the
  * clients keep an empty line on screen to type into; it is never stored).
+ * A line may start with up to MAX_INDENT tab characters — its nesting level
+ * under the line above (clients number level 1 "1.", level 2 "a."). Those
+ * leading tabs are kept (extra ones dropped); the text after them is trimmed.
  * @returns {string[]|undefined}
  */
 function optionalLines(value, label) {
@@ -42,7 +47,9 @@ function optionalLines(value, label) {
     if (line.length > MAX_LINE_LENGTH) {
       throw new ValidationError(`${label} lines must be at most ${MAX_LINE_LENGTH} characters`);
     }
-    return line.replace(/\r?\n/g, " ").trim();
+    const level = Math.min(line.match(/^\t*/)[0].length, MAX_INDENT);
+    const text = line.replace(/\r?\n/g, " ").trim();
+    return text ? "\t".repeat(level) + text : "";
   }).filter((line) => line !== "");
   if (lines.length > MAX_LINES) {
     throw new ValidationError(`${label} can have at most ${MAX_LINES} lines`);

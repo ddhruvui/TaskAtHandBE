@@ -217,7 +217,11 @@ long task (`POST /journal/:date/sort`). Captured lines are plain, editable
 lines; un-ticking the task leaves them. Lines and notes are plain strings
 with inline formatting markers the clients render: `**bold**`,
 `__underline__`, `~~strike~~`; a backslash escapes a marker character
-(`\*`, `\_`, `\~`, `\\`). The server stores them verbatim. A page left with no
+(`\*`, `\_`, `\~`, `\\`). The server stores them verbatim. A list line
+may start with one or two tab characters — its **nesting level** under the
+line above, like a book's outline: the clients show a level-0 line as "–",
+level 1 numbered "1.", "2." and level 2 lettered "a.", "b." (numbering
+restarts under each parent). `PUT` keeps at most two leading tabs. A page left with no
 lines, no notes and nothing unsorted is deleted, so a stored page always has
 content.
 
@@ -1392,7 +1396,9 @@ Upsert: creates the page if needed and changes only the fields sent.
 
 - Each list is an array of strings, at most 200 lines of at most 2000
   characters. Lines are trimmed, a newline inside a line becomes a space and
-  blank lines are dropped.
+  blank lines are dropped — except that up to **two leading tab characters**
+  are kept: they are the line's nesting level (see JournalPage). More than
+  two are cut to two, and a line with nothing after its tabs is dropped.
 - `notes` is a string of at most 20000 characters; CRLF becomes LF and
   trailing whitespace is trimmed.
 - A page left with no lines and no notes is **deleted** and the blank page
