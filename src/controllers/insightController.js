@@ -7,8 +7,15 @@ const {
   generateInsights,
   DEFAULT_PERIOD_DAYS,
 } = require("../services/insightsService");
+const {
+  getDaySummary,
+  generateDaySummary,
+  isTimeZone,
+  defaultTimeZone,
+} = require("../services/daySummaryService");
 const { daysAgo } = require("../utils/dates");
 const { route, requireFound } = require("../utils/http");
+const { ValidationError, isDateString } = require("../utils/validate");
 
 /** The `?days=` window, clamped to something sane. */
 function parsePeriodDays(req) {
@@ -170,7 +177,82 @@ const generate = route(
   },
 );
 
+/**
+ * The day and time zone a Journal request is about. `date` defaults to today
+ * in the zone; `tz` (an IANA name such as "America/New_York") defaults to
+ * `JOURNAL_TIMEZONE`. Read from the query (GET) or the body (POST).
+ * @returns {{date: string, timeZone: string}}
+ */
+function journalDay(source) {
+  const { date, tz } = source || {};
+  if (tz !== undefined && !isTimeZone(tz)) {
+    throw new ValidationError("tz must be an IANA time zone name");
+  }
+  const timeZone = tz || defaultTimeZone();
+  if (date !== undefined && !isDateString(date)) {
+    throw new ValidationError("date must be a YYYY-MM-DD string");
+  }
+  const day = date || dayIn(timeZone);
+  return { date: day, timeZone };
+}
+
+/** Today's "YYYY-MM-DD" in a time zone. */
+function dayIn(timeZone) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+/**
+ * GET /insights/journal?date=YYYY-MM-DD&tz=America/New_York
+ * The day's done one-time tasks grouped by header/project (exact, no AI),
+ * plus the stored AI write-up if one was made, and `stale` when tasks were
+ * ticked or unticked since. Never calls the model.
+ */
+const getJournal = route(
+  { action: "fetching day summary", failure: "Failed to fetch day summary" },
+  async (req, res) => {
+    const { date, timeZone } = journalDay(req.query);
+    res.json(await getDaySummary(date, timeZone));
+  },
+);
+
+/**
+ * POST /insights/journal  { date?, tz? }
+ * Write (or rewrite) the day's plain-language summary with AI and store it.
+ * 400 when nothing was done that day; 503 without `GEMINI_API_KEY` or when
+ * the model stays unreachable (nothing stored).
+ */
+const generateJournal = route(
+  { action: "summarising day", failure: "Failed to summarise the day" },
+  async (req, res) => {
+    const { date, timeZone } = journalDay(req.body);
+    const nothingDone = "Nothing was done on this day yet";
+    const current = await getDaySummary(date, timeZone);
+    if (current.taskCount === 0) throw new ValidationError(nothingDone);
+    if (!process.env.GEMINI_API_KEY) {
+      return res
+        .status(503)
+        .json({ error: "GEMINI_API_KEY is not configured on the server" });
+    }
+
+    const result = await generateDaySummary(date, timeZone);
+    if (!result) throw new ValidationError(nothingDone);
+    if (result.busy) {
+      return res.status(503).json({
+        error: "The AI model is busy right now. Try again in a minute.",
+      });
+    }
+    res.status(201).json(result);
+  },
+);
+
 module.exports = {
+  getJournal,
+  generateJournal,
   getArchive,
   getArchiveSummary,
   getStats,

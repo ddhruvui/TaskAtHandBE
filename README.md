@@ -23,6 +23,7 @@ Node.js/Express REST API backend for the TaskAtHand application, backed by Mongo
 - **Bounded archive with permanent roll-ups** — cron step 10 folds raw events older than `ARCHIVE_RETENTION_DAYS` (default 30) into `ArchiveSummary`, one document per calendar month kept forever, then deletes them. The collection stops growing without bound while long-term monthly trends survive; read them at `GET /archive/summary`
 - **Nightly stats snapshot** — cron step 9 recomputes habit streaks, completion rates, on-time counts, reschedules and call results from the archive **every night with no AI involved** (no API key required, not affected by `skipInsights`) and stores them in `InsightStats`, readable at `GET /insights/stats/latest`. Streaks stay current daily; the coaching narrative is refreshed daily
 - **AI insights** — daily coaching report (habits on track/slipping, procrastination flags, call reminders, suggestions) generated via the Google Gemini API (`gemini-3.7-flash` by default) and stored in the `Insights` collection. The cron calls the API **once per UTC day**; a second run the same day skips. `POST /insights/generate` bypasses the gate but consumes that day's run — the one gate it does *not* bypass is vacation, which suppresses reports entirely (409) until the user is home. Tasks finished on or before their planned date count as on time, never as slippage
+- **Insights Journal** — `GET /insights/journal` lists what got done on a day (one-time tasks, habits left out) grouped by header/project in the user's time zone; `POST /insights/journal` has Gemini write it up as a few plain-language lines per group and stores it in `DaySummaries`. Read-only: the journal page is never touched
 - **Restart** — `POST /restart { "confirm": true }` wipes the history (`TaskArchive`, `ArchiveSummary`, `Insights`, `InsightStats`) for a fresh start and logs the day it happened (in `JOURNAL_TIMEZONE`) to `Restarts`; `GET /restart` returns the latest so clients can show "Restarted from …". Tasks, headers, goals, projects, calls, vacations and the journal are untouched. Irreversible — a POST without `confirm: true` is refused with 400
 - **Shared utility layer** — the rules the API repeats (undone-first/done-last ordering, contiguous `0..n-1` priorities, partial-update validation, the log-then-400/404/500 response contract, UTC calendar maths) live once in `src/utils/` and two model base classes instead of once per resource. Documented in [`wiki/`](wiki/Home.md)
 - **Swagger UI** — interactive API docs served at `/api-docs`
@@ -72,9 +73,11 @@ TaskAtHandBE/
 │   │   ├── ArchiveSummary.js   # Permanent monthly roll-ups (cron step 10)
 │   │   ├── Insight.js          # Stored AI reports (one per day)
 │   │   ├── InsightStats.js     # Nightly stats snapshot: streaks, rates (no AI)
+│   │   ├── DaySummary.js       # Insights Journal: one AI write-up per day
 │   │   └── Restart.js          # Restart log; restart() wipes the four history collections
 │   ├── services/
 │   │   ├── headerOrder.js      # Server-owned project↔header ordering
+│   │   ├── daySummaryService.js # Insights Journal: a day's done tasks, grouped + AI lines
 │   │   └── insightsService.js  # Stats computation + snapshot + Anthropic API call
 │   ├── utils/                  # Shared rules — see wiki/Home.md
 │   │   ├── collections.js      # The -Test collection switch
@@ -159,9 +162,10 @@ Server listens on **port 3002** by default.
 | `MONGO_URI`   | —             | MongoDB connection string (required)                   |
 | `PORT`        | `3002`        | HTTP port                                              |
 | `NODE_ENV`    | `development` | `development` / `production` / `test`                  |
-| `USE_TEST_DB` | `false`       | `true` → use `*-Test` collections (Headers, Tasks, Events, LifeEvents, Affirmations, Calls, Vacations, OnCalls, JournalPages, Goals, Projects, TaskArchive, ArchiveSummary, Insights, InsightStats) |
+| `USE_TEST_DB` | `false`       | `true` → use `*-Test` collections (Headers, Tasks, Events, LifeEvents, Affirmations, Calls, Vacations, OnCalls, JournalPages, DaySummaries, Goals, Projects, TaskArchive, ArchiveSummary, Insights, InsightStats) |
 | `GEMINI_API_KEY` | —          | Google Gemini API key for AI insight generation (optional; insights are skipped without it) |
 | `GEMINI_MODEL` | `gemini-3.7-flash` | Which Gemini model writes the daily report. Read per call, so a restart switches it — no deploy. Set to `gemini-3.1-pro-preview` once billing is enabled (Pro has no free-tier quota) |
+| `DAY_SUMMARY_MODEL` | `gemini-3.5-flash-lite` | Model for the Insights Journal summary. A busy one hands over to `gemini-3.1-flash-lite`, `gemini-flash-lite-latest`, then `GEMINI_MODEL` |
 | `INSIGHT_RETENTION_COUNT` | `100` | How many stored AI reports survive cron step 11. Floored at the `/insights/history` ceiling (`Insight.MAX_HISTORY`), so it can only ever be raised |
 | `JOURNAL_TIMEZONE` | `America/New_York` | The time zone that decides "today" for a task ticked done by a client that sends no `journalDate` (both clients send one) |
 | `ARCHIVE_RETENTION_DAYS` | `30` | How long raw `TaskArchive` events survive before cron step 10 folds them into `ArchiveSummary` and deletes them. Clamped **up** to the 28-day insights window — a smaller value is logged and ignored |
@@ -332,6 +336,8 @@ report is missing, `insightSkipped` in the cron response names the reason.
 | `GET`  | `/insights/latest`   | Most recent AI insight report                                      |
 | `GET`  | `/insights/history`  | Recent AI reports, newest first (`?limit=14`)                      |
 | `POST` | `/insights/generate` | Generate a fresh AI report now (`{days}` optional, default 28)     |
+| `GET`  | `/insights/journal`  | A day's done tasks grouped by header/project + the stored AI write-up (`?date=&tz=`) |
+| `POST` | `/insights/journal`  | Write the day's plain-language summary with AI and store it (`{date, tz}` optional) |
 
 ### Restart
 
@@ -398,6 +404,7 @@ npm run cleartest
 | `error-handling.test.js` | 400/404/500 error responses                                |
 | `archive.test.js`        | TaskArchive event log: cron archiving, reschedule + deletion logging, `GET /archive`, and vacation rules surviving the permanent monthly fold |
 | `insights.test.js`       | Stats computation (incl. deletions, on-time vs late, habit make-ups and `POST /tasks/:id/makeup`, and every vacation rule: paused days, streak restart, the display freeze, adjusted slippage, call exemption, lifetime totals), the once-per-day report gate, and the four `/insights` endpoints |
+| `day-summary.test.js`    | Insights Journal: picking a day's done one-time tasks in the user's zone (live + archived, habits out), grouping, the AI write-up (mocked model, fallback, retries, 503s), `stale` |
 | `restart.test.js`        | `POST /restart` (confirm guard, wipes the four history collections, records the local day, leaves tasks alone, keeps the log) and `GET /restart` (null, latest) |
 | `done-at.test.js`        | `doneAt` lifecycle (set on done, cleared on undo/cron reset) |
 | `system.test.js`         | `GET /` and `GET /health` endpoints                        |

@@ -6,6 +6,8 @@ const {
   getLatest,
   getHistory,
   generate,
+  getJournal,
+  generateJournal,
 } = require("../controllers/insightController");
 
 /**
@@ -101,5 +103,59 @@ router.get("/history", getHistory);
  *         description: API key not configured
  */
 router.post("/generate", generate);
+
+/**
+ * @openapi
+ * /insights/journal:
+ *   get:
+ *     tags: [Insights]
+ *     summary: What got done on a day, grouped by header/project (no AI call)
+ *     description: >
+ *       The day's done one-time tasks (habits left out) grouped by the header
+ *       or project they were done under, plus the stored plain-language
+ *       write-up if one was generated. `stale` is true when tasks were ticked
+ *       or unticked since that write-up. Read-only; the journal page is
+ *       never touched.
+ *     parameters:
+ *       - in: query
+ *         name: date
+ *         schema: { type: string, example: "2026-12-16" }
+ *         description: The day (YYYY-MM-DD); defaults to today in `tz`
+ *       - in: query
+ *         name: tz
+ *         schema: { type: string, example: "America/New_York" }
+ *         description: IANA time zone the day is read in; defaults to JOURNAL_TIMEZONE
+ *     responses:
+ *       200:
+ *         description: "{ date, timeZone, taskCount, groups, summary, stale }"
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/DaySummaryView' }
+ *       400:
+ *         description: Bad date or tz
+ *   post:
+ *     tags: [Insights]
+ *     summary: Write the day's plain-language summary with AI and store it
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               date: { type: string, example: "2026-12-16" }
+ *               tz: { type: string, example: "America/New_York" }
+ *     responses:
+ *       201:
+ *         description: The view with the fresh summary
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/DaySummaryView' }
+ *       400:
+ *         description: Nothing was done that day, or a bad date/tz
+ *       503:
+ *         description: GEMINI_API_KEY not configured, or the model stayed busy (nothing stored)
+ */
+router.get("/journal", getJournal);
+router.post("/journal", generateJournal);
 
 module.exports = router;

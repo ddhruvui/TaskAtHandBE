@@ -719,6 +719,40 @@ reports stored before the feature, so clients must tolerate its absence).
 
 ---
 
+### DaySummary (Insights Journal — one AI write-up per day)
+
+The `DaySummaries` collection holds the plain-language write-up of what got
+done on a day, shown in the Insights **Journal** view. One document per date
+(unique index on `date`), replaced on every regenerate:
+
+```json
+{
+  "date": "2026-12-16",
+  "timeZone": "America/New_York",
+  "generatedAt": "ISO 8601 string",
+  "model": "gemini-3.7-flash",
+  "taskIds": ["the done tasks it covered"],
+  "groups": [
+    { "name": "Task At Hand", "lines": ["Web: dates are easier to read, ..."] },
+    { "name": "I-140", "lines": ["Contacted both Olena and BAL about premium processing."] }
+  ]
+}
+```
+
+The tasks are picked by `daySummaryService`: one-time tasks whose `doneAt`
+falls on the date in the client's zone — live tasks (with their notes) first,
+then `task_completed` archive events for ones the cron has since deleted.
+Habits (`JournalPage.isHabitTask`: repeating ECDs and "One Step At A Time")
+are left out. Grouping, the order, the per-group line budget (1–3) and the
+keep-the-task-names fallback are exact JS; the model only writes the lines —
+a "lite" Gemini model (`DAY_SUMMARY_MODEL`, default `gemini-3.5-flash-lite`)
+with a fallback chain down to the coach's `GEMINI_MODEL` when one is busy.
+`taskIds` lets a read report `stale` when the day's set has changed. Nothing
+here touches `JournalPages`, the cron never writes it, and `POST /restart`
+leaves it alone.
+
+---
+
 ### InsightStats (nightly stats snapshot, no AI)
 
 The `InsightStats` collection holds a **single** document — the exact stats as
@@ -1993,6 +2027,19 @@ not apply to this explicit request. A report generated here **does** consume
 that day's scheduled run, so the nightly cron will then skip. Optional body `{ "days": 28 }`. Returns `201`
 with the stored report, `404` if the archive is empty, `503` if
 `GEMINI_API_KEY` is not configured.
+
+#### `GET /insights/journal?date=YYYY-MM-DD&tz=America/New_York`
+
+The Insights Journal view of one day (no AI call): its done one-time tasks
+grouped by header/project, the stored `DaySummary` write-up (or `null`), and
+`stale` when tasks were ticked or unticked since. `date` defaults to today in
+`tz`; `tz` defaults to `JOURNAL_TIMEZONE`. `400` on a bad date or zone.
+
+#### `POST /insights/journal`
+
+Writes the day's summary with Gemini and stores it (body `{ date, tz }`, both
+optional). `201` with the same view; `400` when nothing was done that day;
+`503` without `GEMINI_API_KEY` or when the model stays busy (nothing stored).
 
 ---
 

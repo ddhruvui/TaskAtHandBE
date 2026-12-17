@@ -489,6 +489,61 @@ const options = {
             },
           },
         },
+        DaySummaryView: {
+          type: "object",
+          description:
+            "The Insights Journal view of one day: done one-time tasks grouped by header/project, and the stored AI write-up",
+          properties: {
+            date: { type: "string", example: "2026-12-16" },
+            timeZone: { type: "string", example: "America/New_York" },
+            taskCount: { type: "integer", example: 9 },
+            groups: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  name: { type: "string", example: "Task At Hand" },
+                  tasks: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      properties: {
+                        taskId: { type: "string" },
+                        name: { type: "string" },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            summary: {
+              type: "object",
+              nullable: true,
+              properties: {
+                generatedAt: { type: "string", format: "date-time" },
+                model: { type: "string", nullable: true },
+                groups: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      name: { type: "string", example: "I-140" },
+                      lines: {
+                        type: "array",
+                        items: { type: "string" },
+                        example: ["Contacted both Olena and BAL about premium processing."],
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            stale: {
+              type: "boolean",
+              description: "Tasks were ticked or unticked since the summary was written",
+            },
+          },
+        },
         Error: {
           type: "object",
           properties: {
