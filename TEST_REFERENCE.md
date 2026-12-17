@@ -1065,6 +1065,43 @@ Every rule applied end to end through `GET /insights/stats`, with seeded ranges 
 
 ---
 
+## tests/day-summary.test.js
+
+The Insights Journal: which done tasks belong to a day, how they are grouped, and the AI write-up. The Gemini SDK is mocked; no test reaches the API.
+
+### Unit
+
+| Test | What it checks |
+| ---- | -------------- |
+| dayKey reads an instant in the given zone | 03:00 UTC on the 17th is the 16th in New York, the 17th in UTC; bad values → null |
+| groupTasks keeps first-worked order and puts header-less tasks in Other, last | Group order by first task; notes stripped of markers; `Other` last |
+| lineBudget grows with the group, capped at three | 1–3 → 1, 4–10 → 2, more → 3 |
+| modelInput numbers groups, sets budgets and sends notes only when present | Model input shape |
+| cleanLine makes one plain line | Bullets, markers and line breaks removed; capped at 300 |
+| summaryGroups falls back to task names for a group the model skipped | Nothing done drops out of the day |
+
+### API
+
+| Test | What it checks |
+| ---- | -------------- |
+| GET groups the day's done one-time tasks by header, in the user's zone | Live + archived tasks; habits, goal habits, other days and undone tasks left out; no model call |
+| the same instant belongs to the next day in UTC | `tz` decides the day |
+| a live task wins over its own archive event | Deduped by task id |
+| rejects a bad date or time zone | 400 |
+| defaults to today when no date is sent | `date` = today in `tz` |
+| POST writes the summary with the notes, stores it, and GET serves it | 201, cleaned lines, notes sent to the model, served back non-stale, journal page untouched |
+| the summary goes stale when another task is ticked that day | `stale: true` |
+| POST is 400 when nothing was done that day | No model call |
+| POST is 503 without GEMINI_API_KEY | No model call |
+| POST retries a busy model, then answers 503 and stores nothing | Every attempt used; `DaySummaries` empty |
+| a busy model hands over to the next model in the chain | 503 on the lite model → next model asked; SDK retries off (`maxRetries: 0`); stored `model` is the one that answered |
+| asks again for a group the model left out | A second call with only the missing group; its lines replace the fallback |
+| keeps the task names when the second ask is busy too | Fallback to task names, still 201 |
+| a rejected key fails at once without trying other models | A 401 is not retried |
+| a second POST replaces the stored summary | One document per date |
+
+---
+
 ## tests/done-at.test.js
 
 Tests the `doneAt` timestamp lifecycle across user toggles and cron resets.

@@ -2268,6 +2268,85 @@ should hide or disable their "generate now" control when
 
 ---
 
+### `GET /insights/journal?date=YYYY-MM-DD&tz=America/New_York`
+
+The Insights **Journal** view: what got done on one day, grouped by the header
+(or project, whose todo tasks live under a header of the same name) each task
+was done under, plus the stored AI write-up if one has been made. Never calls
+the model, and never reads or writes the journal page (`/journal`).
+
+Which tasks: **one-time** tasks whose `doneAt` falls on `date` in `tz` — the
+live task while it exists, then its `task_completed` archive event once the
+nightly cron has deleted it. Habits (repeating ECDs, and goal habits under
+"One Step At A Time") are left out. Groups are ordered by the first task
+ticked in each; header-less tasks share an `"Other"` group, last.
+
+Both query params are optional: `date` defaults to today in `tz`, and `tz` (an
+IANA zone name) defaults to `JOURNAL_TIMEZONE`.
+
+**Response `200`:**
+
+```ts
+interface DaySummaryView {
+  date: string;          // "YYYY-MM-DD"
+  timeZone: string;      // the zone the day was read in
+  taskCount: number;     // done tasks found that day
+  groups: { name: string; tasks: { taskId: string; name: string }[] }[];
+  summary: {
+    generatedAt: string; // ISO 8601
+    model: string | null;
+    groups: { name: string; lines: string[] }[]; // plain-text lines
+  } | null;              // null until POST /insights/journal has run for the day
+  stale: boolean;        // tasks were ticked or unticked since the summary
+}
+```
+
+**Error `400`** — `date` is not YYYY-MM-DD, or `tz` is not a known time zone.
+
+---
+
+### `POST /insights/journal`
+
+Writes (or rewrites) the day's summary with Gemini and stores it in
+`DaySummaries`, one document per date. Per group the model writes a few short
+plain-language lines (about 25 words at most; the line budget, 1–3, is set in
+JS from the group's size) from each task's name and notes, merging similar
+tasks ("Reached out to Olena and BAL about premium processing"). Groups the
+model leaves out are asked for once more on their own; only a group still
+missing after that keeps its task names as its lines.
+
+The model is a "lite" one (`DAY_SUMMARY_MODEL`, default
+`gemini-3.5-flash-lite`, a few seconds per day). Gemini's 503 "high demand" is
+per model, so a busy or slow model hands over to the next in a chain —
+`gemini-3.1-flash-lite`, `gemini-flash-lite-latest`, then the coach's
+`GEMINI_MODEL` — each with its own time limit. A rejected key fails at once.
+Clients call this on their own when the day has done tasks and no summary (or
+a `stale` one).
+
+**Request Body (optional):**
+
+```json
+{ "date": "2026-12-16", "tz": "America/New_York" }
+```
+
+**Response `201`:** the `DaySummaryView` above, with the fresh `summary` and
+`stale: false`.
+
+**Error `400`** — nothing was done that day (or a bad `date`/`tz`):
+
+```json
+{ "error": "Nothing was done on this day yet" }
+```
+
+**Error `503`** — no API key configured, or the model stayed busy (nothing is
+stored):
+
+```json
+{ "error": "The AI model is busy right now. Try again in a minute." }
+```
+
+---
+
 ## Restart API
 
 Base path: `/restart`
@@ -2334,6 +2413,8 @@ Valid day abbreviations: `Mon`, `Tue`, `Wed`, `Thu`, `Fri`, `Sat`, `Sun`
 | ------------------------- | -------------- | ------------ | ------------- | ------------------- | ------------ | --------------- | ------------ | ------------------ | --------------- | --------------- |
 | Production                | `Headers`      | `Tasks`      | `Events`      | `Affirmations`      | `Goals`      | `Projects`      | `Calls`      | `TaskArchive`      | `Insights`      | `Restarts`      |
 | Test (`USE_TEST_DB=true`) | `Headers-Test` | `Tasks-Test` | `Events-Test` | `Affirmations-Test` | `Goals-Test` | `Projects-Test` | `Calls-Test` | `TaskArchive-Test` | `Insights-Test` | `Restarts-Test` |
+
+The Insights Journal write-ups live in `DaySummaries` (`DaySummaries-Test`).
 
 ---
 
