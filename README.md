@@ -236,9 +236,9 @@ report is missing, `insightSkipped` in the cron response names the reason.
 
 | Method   | Path          | Description                                     |
 | -------- | ------------- | ----------------------------------------------- |
-| `GET`    | `/events`     | List all event templates (sorted by name)       |
+| `GET`    | `/events`     | List all event templates (sorted by priority)   |
 | `POST`   | `/events`     | Create an event (`{ name, tasks: [string] }`)   |
-| `PUT`    | `/events/:id` | Update event name and/or task list              |
+| `PUT`    | `/events/:id` | Update event name, task list and/or priority    |
 | `DELETE` | `/events/:id` | Delete an event template (created tasks remain) |
 
 ### Life Events
@@ -387,7 +387,7 @@ npm run cleartest
 | File                     | Coverage area                                              |
 | ------------------------ | ---------------------------------------------------------- |
 | `crud.test.js`           | Basic CRUD for headers and tasks                           |
-| `events.test.js`         | Events CRUD, validation, trimming, and sorting             |
+| `events.test.js`         | Events CRUD, validation, trimming, priority ordering and the legacy backfill |
 | `lifeevents.test.js`     | Life Events CRUD, date validation, lastAddedYear baselining, priority moves |
 | `affirmations.test.js`   | Affirmations CRUD, validation, trimming, and sorting       |
 | `calls.test.js`          | Calls CRUD, validation, doneAt lifecycle, priority ordering and the legacy backfill |
@@ -408,7 +408,7 @@ npm run cleartest
 | `restart.test.js`        | `POST /restart` (confirm guard, wipes the four history collections, records the local day, leaves tasks alone, keeps the log) and `GET /restart` (null, latest) |
 | `done-at.test.js`        | `doneAt` lifecycle (set on done, cleared on undo/cron reset) |
 | `system.test.js`         | `GET /` and `GET /health` endpoints                        |
-| `utils.test.js`          | The shared utility layer: ordering, priority arithmetic, collection/document helpers, validation, the route wrapper, UTC dates, stats maths, vacation arithmetic, on-call shift arithmetic |
+| `utils.test.js`          | The shared utility layer (plus `OrderedModel`'s legacy priority backfill): ordering, priority arithmetic, collection/document helpers, validation, the route wrapper, UTC dates, stats maths, vacation arithmetic, on-call shift arithmetic |
 
 ## Notes
 

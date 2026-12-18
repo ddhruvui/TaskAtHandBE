@@ -13,52 +13,17 @@ const OrderedModel = require("./OrderedModel");
 class Call extends OrderedModel {
   static collectionName = "Calls";
 
+  /** Calls predate `priority`: legacy ones are numbered in creation order. */
+  static legacyOrder = { createdAt: 1 };
+
   /**
-   * Return all calls sorted by priority ascending.
-   *
-   * Calls predate the priority field, so any without one are backfilled here
-   * in their previous order (order added) before sorting — a one-time
-   * migration that keeps existing lists looking unchanged on first read.
+   * Return all calls sorted by priority ascending, numbering legacy calls
+   * first so existing lists look unchanged on the first read.
    * @returns {Promise<Array>}
    */
   static async findAll() {
-    await this.backfillPriorities();
+    await this.backfillLegacyPriorities();
     return super.findAll();
-  }
-
-  /**
-   * Give every call a contiguous 0..n-1 priority. Calls that already have
-   * one keep their relative order; legacy calls follow in creation order.
-   * No-ops once every call has a numeric priority (the common case).
-   * @returns {Promise<void>}
-   */
-  static async backfillPriorities() {
-    const collection = await this.getCollection();
-    const missing = await collection.countDocuments({
-      priority: { $not: { $type: "number" } },
-    });
-    if (missing === 0) return;
-
-    const all = await collection
-      .find({})
-      .sort({ priority: 1, createdAt: 1, _id: 1 })
-      .toArray();
-    // Numbered calls first (they already have their place), then legacy ones
-    all.sort(
-      (a, b) =>
-        (typeof a.priority === "number" ? 0 : 1) -
-        (typeof b.priority === "number" ? 0 : 1),
-    );
-    await Promise.all(
-      all.map((call, index) =>
-        call.priority === index
-          ? null
-          : collection.updateOne(
-              { _id: call._id },
-              { $set: { priority: index } },
-            ),
-      ),
-    );
   }
 
   /**
@@ -67,7 +32,7 @@ class Call extends OrderedModel {
    * @returns {Promise<Object>} Created call
    */
   static async create(data) {
-    await this.backfillPriorities();
+    await this.backfillLegacyPriorities();
     return this.insert({
       name: data.name,
       frequency: data.frequency,
@@ -89,7 +54,7 @@ class Call extends OrderedModel {
    * @throws {Error} "Priority must be between 0 and n-1" when out of range
    */
   static async update(id, data) {
-    if (data.priority !== undefined) await this.backfillPriorities();
+    if (data.priority !== undefined) await this.backfillLegacyPriorities();
     const current = await this.findById(id);
     if (!current) return null;
 

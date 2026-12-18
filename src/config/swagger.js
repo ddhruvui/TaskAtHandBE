@@ -136,6 +136,12 @@ const options = {
               items: { type: "string" },
               example: ["Procure onion", "Procure bun", "Procure patty"],
             },
+            priority: {
+              type: "integer",
+              description:
+                "Display order, contiguous 0..n-1 over all events (new events append at the end)",
+              example: 0,
+            },
             createdAt: { type: "string", format: "date-time" },
             updatedAt: { type: "string", format: "date-time" },
           },

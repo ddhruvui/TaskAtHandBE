@@ -4,7 +4,7 @@ Priority contiguity is the invariant the whole app leans on:
 
 > Within a **scope**, priorities are exactly `0..n-1` — no holes, no duplicates.
 
-The scope is the whole collection for headers, goals, projects, life events and calls,
+The scope is the whole collection for headers, goals, projects, life events, calls and events,
 and **one header** for tasks. It is expressed as a Mongo filter: `{}` or
 `{ headerId }`.
 
@@ -58,7 +58,7 @@ one header's tasks. It is merged into the update filter, so a task move can
 never touch another header.
 
 **`stamp`** writes `updatedAt` onto the neighbours a shift moves. Tasks do
-(`stamp: true`); headers, goals, projects, life events and calls deliberately do not.
+(`stamp: true`); headers, goals, projects, life events, calls and events deliberately do not.
 Priority is system-managed for those, and stamping it would make "recently
 edited" mean "something else moved". This asymmetry existed before the
 refactor — the flag is how it is preserved.

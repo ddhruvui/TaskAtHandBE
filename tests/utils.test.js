@@ -459,6 +459,56 @@ describe("utils/priority", () => {
   });
 });
 
+describe("models/OrderedModel.backfillLegacyPriorities", () => {
+  const Call = require("../src/models/Call");
+  const OrderedModel = require("../src/models/OrderedModel");
+  let calls;
+
+  beforeAll(async () => {
+    await connectDB();
+    calls = (await getDatabase()).collection("Calls-Test");
+  });
+
+  beforeEach(async () => {
+    await calls.deleteMany({});
+  });
+
+  test("numbers legacy documents after the numbered ones, in legacyOrder", async () => {
+    await calls.insertMany([
+      { name: "Legacy late", createdAt: "2026-03-01T00:00:00.000Z" },
+      { name: "Numbered", priority: 0, createdAt: "2026-05-01T00:00:00.000Z" },
+      { name: "Legacy early", createdAt: "2026-01-01T00:00:00.000Z" },
+    ]);
+    await Call.backfillLegacyPriorities();
+    const rows = await calls.find({}).sort({ priority: 1 }).toArray();
+    expect(rows.map((r) => [r.name, r.priority])).toEqual([
+      ["Numbered", 0],
+      ["Legacy early", 1],
+      ["Legacy late", 2],
+    ]);
+  });
+
+  test("is a no-op once everything is numbered", async () => {
+    await calls.insertMany([
+      { name: "A", priority: 1 },
+      { name: "B", priority: 0 },
+    ]);
+    await Call.backfillLegacyPriorities();
+    const rows = await calls.find({}).sort({ name: 1 }).toArray();
+    expect(rows.map((r) => r.priority)).toEqual([1, 0]);
+  });
+
+  test("does nothing for a model without a legacyOrder", async () => {
+    class Plain extends OrderedModel {
+      static collectionName = "Calls";
+    }
+    await calls.insertOne({ name: "No priority" });
+    await Plain.backfillLegacyPriorities();
+    const row = await calls.findOne({ name: "No priority" });
+    expect(row.priority).toBeUndefined();
+  });
+});
+
 describe("utils/validate", () => {
   test("requiredString trims and rejects every empty shape", () => {
     expect(requiredString("  hi  ", "Task name")).toBe("hi");

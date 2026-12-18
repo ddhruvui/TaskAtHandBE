@@ -6,8 +6,8 @@ const {
 } = require("../utils/priority");
 
 /**
- * A collection the user can reorder: headers, goals, projects, life events and
- * calls.
+ * A collection the user can reorder: headers, goals, projects, life events,
+ * calls and events.
  *
  * They all keep the same invariant — priorities are contiguous `0..n-1` over
  * the whole collection — and all four had the identical thirty lines of
@@ -49,6 +49,48 @@ class OrderedModel extends BaseModel {
       from: current.priority,
       to: requested,
     });
+  }
+
+  /**
+   * For a collection that predates its `priority` field: the order legacy
+   * documents (no numeric priority) are numbered in, e.g. `{ createdAt: 1 }`.
+   * `null` (the default) means every document always had one.
+   */
+  static legacyOrder = null;
+
+  /**
+   * Give every document a contiguous 0..n-1 priority, once. Documents that
+   * already have one keep their relative order and come first; legacy ones
+   * follow in `legacyOrder`. No-ops once every document is numbered (the
+   * common case) or when the model has no `legacyOrder`. Calls and events
+   * use it; goals keep their own older backfill.
+   * @returns {Promise<void>}
+   */
+  static async backfillLegacyPriorities() {
+    if (!this.legacyOrder) return;
+    const collection = await this.getCollection();
+    const missing = await collection.countDocuments({
+      priority: { $not: { $type: "number" } },
+    });
+    if (missing === 0) return;
+
+    const all = await collection
+      .find({})
+      .sort({ priority: 1, ...this.legacyOrder, _id: 1 })
+      .toArray();
+    // Numbered documents first (they already have their place), then legacy
+    all.sort(
+      (a, b) =>
+        (typeof a.priority === "number" ? 0 : 1) -
+        (typeof b.priority === "number" ? 0 : 1),
+    );
+    await Promise.all(
+      all.map((doc, index) =>
+        doc.priority === index
+          ? null
+          : collection.updateOne({ _id: doc._id }, { $set: { priority: index } }),
+      ),
+    );
   }
 
   /**

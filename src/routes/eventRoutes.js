@@ -13,7 +13,7 @@ const {
  *   get:
  *     tags: [Events]
  *     summary: Get all event templates
- *     description: Returns all event templates sorted by name ascending
+ *     description: Returns all event templates sorted by priority ascending. Events stored before the field existed are numbered once, in name order.
  *     responses:
  *       200:
  *         description: Array of events
@@ -67,6 +67,7 @@ router.post("/", createEvent);
  *   put:
  *     tags: [Events]
  *     summary: Update an event template
+ *     description: All fields are optional. A priority change shifts the other events to keep 0..n-1 contiguous.
  *     parameters:
  *       - in: path
  *         name: id
@@ -85,9 +86,14 @@ router.post("/", createEvent);
  *                 type: array
  *                 items:
  *                   type: string
+ *               priority:
+ *                 type: integer
+ *                 description: 0-based; must be within the current range
  *     responses:
  *       200:
  *         description: Updated event
+ *       400:
+ *         description: Validation error (including out-of-range priority)
  *       404:
  *         description: Event not found
  */

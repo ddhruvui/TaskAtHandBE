@@ -69,7 +69,7 @@ Events CRUD — reusable task bundles (templates only; scheduling happens client
 | rejects empty tasks array                     | `{ tasks: [] }` → 400                                                        |
 | rejects tasks containing empty strings        | `{ tasks: ["Fine", "  "] }` → 400                                            |
 | trims whitespace from name and tasks          | `"  Trimmed  "` → `"Trimmed"`; task entries trimmed too                      |
-| returns all events sorted by name ascending   | `GET /events` array is ascending by `name`                                   |
+| returns all events in priority order (order added for new events) | `GET /events` lists them by `priority` 0, 1 — creation order for new events |
 | updates event name                            | `PUT /events/:id { name }` → 200, tasks untouched                            |
 | updates event tasks                           | `PUT /events/:id { tasks }` → 200, name untouched                            |
 | rejects empty tasks array (PUT)               | `{ tasks: [] }` → 400                                                        |
@@ -77,6 +77,17 @@ Events CRUD — reusable task bundles (templates only; scheduling happens client
 | returns 404 for unknown id (PUT)              | Fake ObjectId → 404                                                          |
 | deletes an event                              | `DELETE /events/:id` → `{ deleted: id }`                                     |
 | returns 404 when deleting again               | Second delete → 404                                                          |
+
+
+### Events ordering
+
+| Test | What it checks |
+| --- | --- |
+| new events append at the end with contiguous priorities | Three creates get priorities 0, 1, 2 in creation order (not by name) |
+| PUT priority moves an event and shifts the ones in between | Moving the last event to 0 shifts the other two down by one |
+| rejects an out-of-range or non-integer priority with 400 | `{ priority: 9 }` with two events → 400 "Priority must be between 0 and 1"; `-1` and `"1"` → 400 |
+| DELETE closes the gap | Deleting the middle event leaves priorities 0, 1 |
+| numbers legacy events (no priority) in name order, keeping the old look | Events inserted without `priority` get 0..n-1 by name on first read; a new event appends after them |
 
 ---
 
@@ -1198,6 +1209,14 @@ Runs against a real collection seeded with four rows in `H1` and two in `H2`.
 | closeGap pulls everything after the hole up by one    | Deleting priority 1 → remaining are 0, 1, 2                             |
 | openSlot pushes the selected rows down by one         | Making room mid-list (`Task.create`)                                    |
 | stamp writes updatedAt onto the shifted neighbours only when asked | Tasks stamp shifted neighbours; ordered collections deliberately do not |
+
+### models/OrderedModel.backfillLegacyPriorities
+
+| Test | What it checks |
+| --- | --- |
+| numbers legacy documents after the numbered ones, in legacyOrder | On `Calls-Test`: a numbered call keeps 0, legacy calls follow by `createdAt` |
+| is a no-op once everything is numbered | Existing priorities are left exactly as they were |
+| does nothing for a model without a legacyOrder | A plain `OrderedModel` subclass leaves a document without `priority` untouched |
 
 ### utils/validate
 
