@@ -395,6 +395,12 @@ const options = {
               description:
                 "Set when done flips to true; cleared on undo/cron reset",
             },
+            priority: {
+              type: "integer",
+              description:
+                "Display order, contiguous 0..n-1 over all calls (new calls append at the end)",
+              example: 0,
+            },
             createdAt: { type: "string", format: "date-time" },
             updatedAt: { type: "string", format: "date-time" },
           },

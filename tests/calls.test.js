@@ -95,16 +95,14 @@ describe("Calls CRUD", () => {
   });
 
   describe("GET /calls", () => {
-    test("returns all calls sorted by createdAt ascending", async () => {
+    test("returns all calls in priority order (order added for new calls)", async () => {
       const res = await request(app).get("/calls").expect(200);
       expect(Array.isArray(res.body)).toBe(true);
       expect(res.body.length).toBe(3);
       expect(res.body[0].name).toBe("Grandma");
       expect(res.body[1].name).toBe("Dentist");
       expect(res.body[2].name).toBe("Aunt May");
-      for (let i = 1; i < res.body.length; i++) {
-        expect(res.body[i].createdAt >= res.body[i - 1].createdAt).toBe(true);
-      }
+      expect(res.body.map((c) => c.priority)).toEqual([0, 1, 2]);
     });
   });
 
@@ -196,5 +194,127 @@ describe("Calls CRUD", () => {
       const res = await request(app).delete("/calls/not-a-valid-id").expect(500);
       expect(res.body).toHaveProperty("error");
     });
+  });
+});
+
+describe("Calls ordering", () => {
+  beforeAll(async () => {
+    await connectDB();
+  });
+
+  beforeEach(async () => {
+    await clearCollection();
+  });
+
+  async function make(names) {
+    const ids = [];
+    for (const [name, frequency] of names) {
+      const res = await request(app)
+        .post("/calls")
+        .send({ name, frequency })
+        .expect(201);
+      ids.push(res.body._id);
+    }
+    return ids;
+  }
+
+  const order = async () =>
+    (await request(app).get("/calls").expect(200)).body.map((c) => [
+      c.name,
+      c.priority,
+    ]);
+
+  test("new calls append at the end with contiguous priorities", async () => {
+    await make([
+      ["Grandma", "biweekly"],
+      ["Dentist", "monthly"],
+      ["Aunt May", "biweekly"],
+    ]);
+    expect(await order()).toEqual([
+      ["Grandma", 0],
+      ["Dentist", 1],
+      ["Aunt May", 2],
+    ]);
+  });
+
+  test("PUT priority moves a call and shifts the ones in between", async () => {
+    const [, , aunt] = await make([
+      ["Grandma", "biweekly"],
+      ["Dentist", "monthly"],
+      ["Aunt May", "biweekly"],
+    ]);
+    const res = await request(app)
+      .put(`/calls/${aunt}`)
+      .send({ priority: 0 })
+      .expect(200);
+    expect(res.body.priority).toBe(0);
+    expect(await order()).toEqual([
+      ["Aunt May", 0],
+      ["Grandma", 1],
+      ["Dentist", 2],
+    ]);
+  });
+
+  test("PUT priority can move a call down several places", async () => {
+    const [grandma] = await make([
+      ["Grandma", "biweekly"],
+      ["Dentist", "monthly"],
+      ["Aunt May", "biweekly"],
+    ]);
+    await request(app).put(`/calls/${grandma}`).send({ priority: 2 }).expect(200);
+    expect(await order()).toEqual([
+      ["Dentist", 0],
+      ["Aunt May", 1],
+      ["Grandma", 2],
+    ]);
+  });
+
+  test("rejects an out-of-range priority with 400", async () => {
+    const [grandma] = await make([
+      ["Grandma", "biweekly"],
+      ["Dentist", "monthly"],
+    ]);
+    const res = await request(app)
+      .put(`/calls/${grandma}`)
+      .send({ priority: 5 })
+      .expect(400);
+    expect(res.body.error).toMatch(/Priority must be between 0 and 1/);
+  });
+
+  test("rejects a negative or non-integer priority with 400", async () => {
+    const [grandma] = await make([["Grandma", "biweekly"]]);
+    await request(app).put(`/calls/${grandma}`).send({ priority: -1 }).expect(400);
+    await request(app).put(`/calls/${grandma}`).send({ priority: 1.5 }).expect(400);
+    await request(app).put(`/calls/${grandma}`).send({ priority: "0" }).expect(400);
+  });
+
+  test("DELETE closes the gap", async () => {
+    const [, dentist] = await make([
+      ["Grandma", "biweekly"],
+      ["Dentist", "monthly"],
+      ["Aunt May", "biweekly"],
+    ]);
+    await request(app).delete(`/calls/${dentist}`).expect(200);
+    expect(await order()).toEqual([
+      ["Grandma", 0],
+      ["Aunt May", 1],
+    ]);
+  });
+
+  test("numbers legacy calls (no priority) in the order they were added", async () => {
+    const db = await getDatabase();
+    const calls = db.collection("Calls-Test");
+    await calls.insertMany([
+      { name: "Later", frequency: "monthly", done: false, doneAt: null, createdAt: "2026-02-01T00:00:00.000Z", updatedAt: "2026-02-01T00:00:00.000Z" },
+      { name: "Earlier", frequency: "biweekly", done: false, doneAt: null, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" },
+    ]);
+
+    expect(await order()).toEqual([
+      ["Earlier", 0],
+      ["Later", 1],
+    ]);
+    // A new call goes after them
+    await make([["Newest", "biweekly"]]);
+    expect((await order()).at(-1)).toEqual(["Newest", 2]);
   });
 });

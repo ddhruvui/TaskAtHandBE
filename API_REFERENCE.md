@@ -146,13 +146,19 @@ interface Call {
   frequency: CallFrequency; // biweekly = twice per month, monthly = once
   done: boolean; // Called this period? (default: false)
   doneAt: string | null; // When done flipped to true; cleared on undo/cron reset
+  priority: number; // Display order, contiguous 0..n-1 over all calls (new calls append at end)
   createdAt: string; // ISO 8601 timestamp
   updatedAt: string; // ISO 8601 timestamp
 }
 ```
 
 Calls are people the user must phone biweekly or monthly. They are completely
-independent of Headers and Tasks (no `headerId`, no `priority`). Biweekly
+independent of Headers and Tasks (no `headerId`). Their order is a
+collection-wide `priority` like goals and life events: the clients list each
+frequency's section in priority order and move a person within it by sending
+the priority of the person they land on (the server shifts the rest). Calls
+stored before the field existed are numbered once, in the order they were
+added, on the first read. Biweekly
 calls are due twice per month (periods 1st–14th and 15th–end), monthly calls
 once; cron step 8 clears the `done` checkmark at each period boundary (the
 15th for biweekly, the last day of the month for both).
@@ -1091,7 +1097,8 @@ Base path: `/calls`
 
 ### `GET /calls`
 
-Returns all calls sorted by `createdAt` ascending (order added).
+Returns all calls sorted by `priority` ascending (calls stored before the field
+existed are numbered once, in the order they were added).
 
 **Response `200`:**
 
@@ -1103,6 +1110,7 @@ Returns all calls sorted by `createdAt` ascending (order added).
     "frequency": "biweekly",
     "done": false,
     "doneAt": null,
+    "priority": 0,
     "createdAt": "2026-07-10T00:00:00.000Z",
     "updatedAt": "2026-07-10T00:00:00.000Z"
   }
@@ -1113,7 +1121,8 @@ Returns all calls sorted by `createdAt` ascending (order added).
 
 ### `POST /calls`
 
-Creates a new call. New calls start undone (`done: false`, `doneAt: null`).
+Creates a new call. New calls start undone (`done: false`, `doneAt: null`) and
+are appended at the end of the order (`priority` = number of calls).
 
 **Request Body:**
 
@@ -1141,13 +1150,15 @@ Creates a new call. New calls start undone (`done: false`, `doneAt: null`).
 
 ### `PUT /calls/:id`
 
-Updates a call's `name`, `frequency`, and/or `done`. All fields are optional
-but must pass the same validation as `POST /calls` when present (`done` must
-be a boolean). Setting `done` to `true` stamps `doneAt` with the current ISO
-time; setting `done` to `false` clears it to `null` (mirrors Task semantics).
+Updates a call's `name`, `frequency`, `done` and/or `priority`. All fields are
+optional but must pass the same validation as `POST /calls` when present
+(`done` must be a boolean, `priority` a non-negative integer within the current
+range). Setting `done` to `true` stamps `doneAt` with the current ISO time;
+setting `done` to `false` clears it to `null` (mirrors Task semantics). A
+`priority` change shifts the calls in between to keep `0..n-1` contiguous.
 
 **Response `200`:** the updated call.
-**Error `400`:** invalid name, frequency, or done.
+**Error `400`:** invalid name, frequency, done or priority (including out of range).
 **Error `404`:** call not found.
 
 ---

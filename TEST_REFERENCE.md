@@ -142,7 +142,7 @@ Calls CRUD — people the user must call biweekly or monthly (completely indepen
 | rejects missing frequency                             | `POST /calls { name }` → 400                                                   |
 | rejects invalid frequency                             | `{ frequency: "weekly" }` → 400                                                |
 | trims whitespace from name                            | `"  Aunt May  "` → `"Aunt May"`                                                |
-| returns all calls sorted by createdAt ascending       | `GET /calls` array is ascending by `createdAt` (order added)                   |
+| returns all calls in priority order (order added for new calls) | `GET /calls` lists them by `priority` 0, 1, 2 — creation order for new calls |
 | updates call name                                     | `PUT /calls/:id { name }` → 200 with new name, frequency untouched             |
 | updates call frequency                                | `PUT /calls/:id { frequency }` → 200 with new frequency                        |
 | setting done=true stamps doneAt with an ISO datetime  | `{ done: true }` → `doneAt` is a valid ISO string                              |
@@ -155,6 +155,18 @@ Calls CRUD — people the user must call biweekly or monthly (completely indepen
 | deletes a call                                        | `DELETE /calls/:id` → `{ deleted: id }`                                        |
 | returns 404 when deleting again                       | Second delete → 404                                                            |
 | returns 500 for a malformed ObjectId (DELETE)         | `not-a-valid-id` → 500 `{ error }`                                             |
+
+### Calls ordering
+
+| Test | What it checks |
+| --- | --- |
+| new calls append at the end with contiguous priorities | Three creates get priorities 0, 1, 2 in that order |
+| PUT priority moves a call and shifts the ones in between | Moving the last call to 0 shifts the other two down by one |
+| PUT priority can move a call down several places | Moving the first call to 2 shifts the other two up |
+| rejects an out-of-range priority with 400 | `{ priority: 5 }` with two calls → 400 "Priority must be between 0 and 1" |
+| rejects a negative or non-integer priority with 400 | `-1`, `1.5` and `"0"` → 400 |
+| DELETE closes the gap | Deleting the middle call leaves priorities 0, 1 |
+| numbers legacy calls (no priority) in the order they were added | Calls inserted without `priority` get 0..n-1 by `createdAt` on first read; a new call appends after them |
 
 ---
 

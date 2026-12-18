@@ -66,7 +66,7 @@ without a migration.
 ## `OrderedModel extends BaseModel`
 
 For a collection the user can reorder as a whole: **headers, goals, projects,
-life events**. It sets `sortBy = { priority: 1 }` and adds three things.
+life events, calls**. It sets `sortBy = { priority: 1 }` and adds three things.
 
 | Member | Purpose |
 | --- | --- |

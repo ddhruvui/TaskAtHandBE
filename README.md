@@ -263,9 +263,9 @@ report is missing, `insightSkipped` in the cron response names the reason.
 
 | Method   | Path         | Description                                                     |
 | -------- | ------------ | --------------------------------------------------------------- |
-| `GET`    | `/calls`     | List all calls (sorted by createdAt, order added)               |
+| `GET`    | `/calls`     | List all calls (sorted by priority)                             |
 | `POST`   | `/calls`     | Create a call (`{ name, frequency: "biweekly" \| "monthly" }`)  |
-| `PUT`    | `/calls/:id` | Update a call's name, frequency, and/or done state              |
+| `PUT`    | `/calls/:id` | Update a call's name, frequency, done state and/or priority     |
 | `DELETE` | `/calls/:id` | Delete a call                                                   |
 
 ### Vacations
@@ -390,7 +390,7 @@ npm run cleartest
 | `events.test.js`         | Events CRUD, validation, trimming, and sorting             |
 | `lifeevents.test.js`     | Life Events CRUD, date validation, lastAddedYear baselining, priority moves |
 | `affirmations.test.js`   | Affirmations CRUD, validation, trimming, and sorting       |
-| `calls.test.js`          | Calls CRUD, validation, doneAt lifecycle, and sorting      |
+| `calls.test.js`          | Calls CRUD, validation, doneAt lifecycle, priority ordering and the legacy backfill |
 | `oncall.test.js`         | On-call CRUD, time/type validation, overnight, `24:00` and multi-day (`endDate`) shifts, overlap rejection, the yesterday cutoff, and isolation from tasks |
 | `journal.test.js`        | Journal pages: blank-page reads, partial upserts, one page per day, line/notes normalisation, empty-page deletion, range listing, date validation; capture of done tasks (habit vs unsorted, journalDate, dedupe, escaping) and `POST /journal/:date/sort` |
 | `vacation.test.js`       | Vacations CRUD, inclusive/overlap validation, `/status`, the re-date task list, and the `vacationMove` reschedule flag |
