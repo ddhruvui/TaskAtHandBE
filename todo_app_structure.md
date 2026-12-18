@@ -138,6 +138,7 @@ a project is backfilled, and a header pointing at a deleted project has its
   "_id": "uuid",
   "name": "string",
   "tasks": ["string"],
+  "priority": "number (0-based display order over all events; contiguous)",
   "createdAt": "ISO 8601 datetime",
   "updatedAt": "ISO 8601 datetime"
 }
@@ -147,6 +148,11 @@ a project is backfilled, and a header pointing at a deleted project has its
 
 - `name` must be a non-empty string (trimmed)
 - `tasks` must be a non-empty array of non-empty strings (each trimmed)
+- Ordered by a collection-wide contiguous `priority` (`OrderedModel`, like
+  goals, calls and life events): new events append at the end, a move shifts
+  the ones in between, a delete closes the gap. Events stored before the field
+  existed are numbered once, in name order, on the first read
+  (`OrderedModel.backfillLegacyPriorities` with `legacyOrder = { name: 1 }`)
 - Events are **templates only** — the backend never turns them into tasks.
   Clients schedule an event by posting one Task per selected entry (with a
   `date` ECD for the chosen day) under a Header named after the event — an
@@ -257,7 +263,8 @@ a project is backfilled, and a header pointing at a deleted project has its
   ones in between, a delete closes the gap. The clients show each frequency
   as its own section in priority order and move a person within it.
 - Calls stored before `priority` existed are numbered once, in creation
-  order, on the first read (`Call.backfillPriorities`)
+  order, on the first read (`OrderedModel.backfillLegacyPriorities` with
+  `legacyOrder = { createdAt: 1 }`)
 - The daily cron resets done calls at period boundaries (see Cron Step 8)
 
 ---
@@ -1307,7 +1314,8 @@ TaskArchive → "Habit make-ups"). No body. Appends a `habit_makeup` event.
 
 #### `GET /events`
 
-Returns all event templates sorted by `name` ascending.
+Returns all event templates sorted by `priority` ascending (legacy events
+numbered once, in name order).
 
 **Response `200`**
 
@@ -1344,8 +1352,10 @@ Creates a new event template.
 
 #### `PUT /events/:id`
 
-Updates an event's name and/or task list. Fields are optional but validated
-the same as on create when present.
+Updates an event's name, task list and/or priority. Fields are optional but
+validated the same as on create when present (`priority` an integer within the
+current range — out of range → 400). A priority change shifts the events in
+between to stay contiguous.
 
 **Response `200`** — returns updated event
 

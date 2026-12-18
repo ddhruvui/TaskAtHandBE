@@ -66,13 +66,14 @@ without a migration.
 ## `OrderedModel extends BaseModel`
 
 For a collection the user can reorder as a whole: **headers, goals, projects,
-life events, calls**. It sets `sortBy = { priority: 1 }` and adds three things.
+life events, calls, events**. It sets `sortBy = { priority: 1 }` and adds these.
 
 | Member | Purpose |
 | --- | --- |
 | `nextPriority()` | the append position |
 | `resolvePriorityChange(id, current, requested)` | the new priority, neighbours already slid out of the way; `undefined` when nothing moved |
 | `delete(id)` | deletes **and closes the gap** |
+| `legacyOrder` / `backfillLegacyPriorities()` | for a collection that gained `priority` late (calls: `{ createdAt: 1 }`, events: `{ name: 1 }`): numbers documents without one, once, after the numbered ones and in their old order, so existing lists look unchanged. A no-op without `legacyOrder` or once all are numbered. Goals predate it and keep their own `backfillPriorities()` |
 
 The thirty lines of shift arithmetic each of the four models used to carry
 become two:

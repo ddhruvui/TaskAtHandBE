@@ -68,12 +68,16 @@ interface Event {
   _id: string; // MongoDB ObjectId
   name: string; // Event name (required), e.g. "Burger Night"
   tasks: string[]; // Task names bundled by this event (non-empty)
+  priority: number; // Display order, contiguous 0..n-1 over all events (new events append at end)
   createdAt: string; // ISO 8601 timestamp
   updatedAt: string; // ISO 8601 timestamp
 }
 ```
 
-Events are reusable task bundles. They are templates only — scheduling an
+Events are reusable task bundles, ordered by a collection-wide `priority`
+like goals and calls (the clients reorder them by dragging an event card's
+grip). Events stored before the field existed are numbered once, in name
+order (their old sort), on the first read. They are templates only — scheduling an
 event is done client-side by creating Tasks (with a `date` ECD) under a
 header named after the event (reused when one already exists, created
 otherwise, so later additions join the same header). Deleting an event never
@@ -863,7 +867,8 @@ Base path: `/events`
 
 ### `GET /events`
 
-Returns all events sorted by `name` ascending.
+Returns all events sorted by `priority` ascending (events stored before the
+field existed are numbered once, in name order).
 
 **Response `200`:**
 
@@ -911,10 +916,14 @@ Creates a new event template.
 
 ### `PUT /events/:id`
 
-Updates an event's `name` and/or `tasks`. Both fields are optional but must
-pass the same validation as `POST /events` when present.
+Updates an event's `name`, `tasks` and/or `priority`. All fields are optional
+but must pass the same validation as `POST /events` when present (`priority` a
+non-negative integer within the current range). A `priority` change shifts the
+events in between to keep `0..n-1` contiguous; new events are appended at the
+end.
 
 **Response `200`:** the updated event.
+**Error `400`:** invalid name, tasks or priority (including out of range).
 **Error `404`:** event not found.
 
 ---
