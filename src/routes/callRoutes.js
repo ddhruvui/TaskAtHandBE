@@ -13,7 +13,7 @@ const {
  *   get:
  *     tags: [Calls]
  *     summary: Get all calls
- *     description: Returns all calls sorted by createdAt ascending (order added)
+ *     description: Returns all calls sorted by priority ascending. Calls stored before the field existed are numbered once, in the order they were added.
  *     responses:
  *       200:
  *         description: Array of calls
@@ -66,7 +66,7 @@ router.post("/", createCall);
  *   put:
  *     tags: [Calls]
  *     summary: Update a call
- *     description: All fields are optional but validated when present. Setting done to true stamps doneAt; setting done to false clears it.
+ *     description: All fields are optional but validated when present. Setting done to true stamps doneAt; setting done to false clears it. A priority change shifts the other calls to keep 0..n-1 contiguous.
  *     parameters:
  *       - in: path
  *         name: id
@@ -87,6 +87,9 @@ router.post("/", createCall);
  *                 enum: [biweekly, monthly]
  *               done:
  *                 type: boolean
+ *               priority:
+ *                 type: integer
+ *                 description: 0-based; must be within the current range
  *     responses:
  *       200:
  *         description: Updated call
@@ -95,7 +98,7 @@ router.post("/", createCall);
  *             schema:
  *               $ref: '#/components/schemas/Call'
  *       400:
- *         description: Validation error
+ *         description: Validation error (including out-of-range priority)
  *       404:
  *         description: Call not found
  */

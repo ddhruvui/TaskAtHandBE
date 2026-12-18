@@ -6,7 +6,8 @@ const {
 } = require("../utils/priority");
 
 /**
- * A collection the user can reorder: headers, goals, projects and life events.
+ * A collection the user can reorder: headers, goals, projects, life events and
+ * calls.
  *
  * They all keep the same invariant — priorities are contiguous `0..n-1` over
  * the whole collection — and all four had the identical thirty lines of

@@ -1,9 +1,10 @@
 const Call = require("../models/Call");
-const { route, requireFound } = require("../utils/http");
+const { route, requireFound, isPriorityRangeError } = require("../utils/http");
 const {
   requiredString,
   optionalString,
   optionalBoolean,
+  optionalPriority,
   oneOf,
   definedFields,
 } = require("../utils/validate");
@@ -19,7 +20,8 @@ function optionalFrequency(value) {
 
 /**
  * GET /calls
- * Returns all calls sorted by createdAt ascending (order added)
+ * Returns all calls sorted by priority ascending (calls stored before the
+ * field existed are numbered once, in the order they were added)
  */
 const getAllCalls = route(
   { action: "fetching calls", failure: "Failed to fetch calls" },
@@ -47,15 +49,22 @@ const createCall = route(
 
 /**
  * PUT /calls/:id
- * Updates a call's name, frequency, and/or done state
+ * Updates a call's name, frequency, done state and/or priority. A priority
+ * change shifts the other calls to keep contiguous 0..n-1 order, same as
+ * goals and life events.
  */
 const updateCall = route(
-  { action: "updating call", failure: "Failed to update call" },
+  {
+    action: "updating call",
+    failure: "Failed to update call",
+    badRequest: [isPriorityRangeError],
+  },
   async (req, res) => {
     const updates = definedFields({
       name: optionalString(req.body.name, "Call name"),
       frequency: optionalFrequency(req.body.frequency),
       done: optionalBoolean(req.body.done, "Call done"),
+      priority: optionalPriority(req.body.priority),
     });
 
     const updated = await Call.update(req.params.id, updates);
