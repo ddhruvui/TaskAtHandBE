@@ -1,10 +1,15 @@
 const BaseModel = require("./BaseModel");
 
 /** The list sections of a page, in the order the clients show them. */
-const LIST_FIELDS = ["habits", "shortTasks", "longTasks"];
+const LIST_FIELDS = ["habits", "achieved"];
 
-/** Where a done task waiting in `unsorted` can be filed. "skip" drops it. */
-const SORT_TARGETS = ["shortTasks", "longTasks", "skip"];
+/**
+ * Fields older pages may still carry, from before the "Short tasks" / "Long
+ * tasks" lists and the `unsorted` tray became the single `achieved` list.
+ * They are folded into `achieved` on read (`present`) and removed from the
+ * document the next time the page is saved (`upsert`).
+ */
+const LEGACY_FIELDS = ["shortTasks", "longTasks", "unsorted"];
 
 /** The goal-habit header (see Goals) — its tasks are always habits. */
 const GOAL_HABIT_HEADER = "One Step At A Time";
@@ -20,23 +25,22 @@ const DEFAULT_TIMEZONE = "America/New_York";
  * client's local day. The server only works a date out for itself when a
  * task is ticked by a client that didn't send one (`todayIn`).
  *
- * A page holds three lists of pointer lines (habits, short tasks, long tasks)
- * and free-form notes. Lines and notes are plain strings carrying inline
+ * A page holds two lists of pointer lines — `habits` and `achieved` (shown
+ * as "Achieved Today") — and free-form notes. Lines and notes are plain strings carrying inline
  * formatting markers — `**bold**`, `__underline__`, `~~strike~~`, with `\` as
  * an escape — which the clients render; the server stores them verbatim and
  * never interprets them.
  *
  * Done tasks are captured onto the day's page as they are ticked (see
  * `captureDone`): repeating tasks and goal habits are appended to `habits`
- * as ordinary lines; anything else waits in `unsorted` until the user files
- * it as a short or long task (`sortUnsorted`). `capturedTaskIds` remembers
+ * as ordinary lines, anything else to `achieved`. `capturedTaskIds` remembers
  * which tasks were already captured that day, so un-ticking and re-ticking
  * does not add a line twice. Captured lines are plain lines afterwards —
  * editing, deleting or un-ticking never touches the link again.
  *
  * Nothing is ever carried from one page to the next, and the cron never
- * touches journal pages. A page left with no content (lines, notes or
- * unsorted tasks) is deleted rather than stored empty, so "a document exists
+ * touches journal pages. A page left with no content (lines or notes) is
+ * deleted rather than stored empty, so "a document exists
  * for this date" means "something was written or done that day".
  */
 class JournalPage extends BaseModel {
@@ -46,7 +50,7 @@ class JournalPage extends BaseModel {
 
   static LIST_FIELDS = LIST_FIELDS;
 
-  static SORT_TARGETS = SORT_TARGETS;
+  static LEGACY_FIELDS = LEGACY_FIELDS;
 
   /** Collection names whose unique `date` index has been ensured. */
   static indexed = new Map();
@@ -80,10 +84,8 @@ class JournalPage extends BaseModel {
       _id: null,
       date,
       habits: [],
-      shortTasks: [],
-      longTasks: [],
+      achieved: [],
       notes: "",
-      unsorted: [],
       capturedTaskIds: [],
       createdAt: null,
       updatedAt: null,
@@ -92,16 +94,33 @@ class JournalPage extends BaseModel {
 
   /** The fields a freshly inserted page starts with. */
   static blankFields() {
-    return { habits: [], shortTasks: [], longTasks: [], notes: "", unsorted: [], capturedTaskIds: [] };
+    return { habits: [], achieved: [], notes: "", capturedTaskIds: [] };
   }
 
-  /** True when a page has no lines, no notes and no unsorted done tasks. */
+  /** True when a stored page still carries any of the LEGACY_FIELDS. */
+  static hasLegacy(page) {
+    return LEGACY_FIELDS.some((f) => page[f] !== undefined);
+  }
+
+  /**
+   * A stored page in today's shape: legacy short tasks, long tasks and
+   * unsorted done tasks (in that order) folded in front of `achieved`, and
+   * the legacy fields dropped. A page without them is returned as is.
+   * @param {Object|null} page
+   */
+  static present(page) {
+    if (!page || !this.hasLegacy(page)) return page;
+    const { shortTasks = [], longTasks = [], unsorted = [], ...rest } = page;
+    return {
+      ...rest,
+      achieved: [...shortTasks, ...longTasks, ...unsorted.map((e) => e.text), ...(page.achieved || [])],
+    };
+  }
+
+  /** True when a page has no lines and no notes. */
   static isEmpty(page) {
-    return (
-      LIST_FIELDS.every((f) => (page[f] || []).length === 0) &&
-      !(page.notes || "").trim() &&
-      (page.unsorted || []).length === 0
-    );
+    const p = this.present(page);
+    return LIST_FIELDS.every((f) => (p[f] || []).length === 0) && !(p.notes || "").trim();
   }
 
   /**
@@ -109,7 +128,7 @@ class JournalPage extends BaseModel {
    * @param {string} date
    */
   static async findByDate(date) {
-    return (await this.getCollection()).findOne({ date });
+    return this.present(await (await this.getCollection()).findOne({ date }));
   }
 
   /**
@@ -123,25 +142,35 @@ class JournalPage extends BaseModel {
       if (from) query.date.$gte = from;
       if (to) query.date.$lte = to;
     }
-    return (await this.getCollection()).find(query).sort(this.sortBy).toArray();
+    const pages = await (await this.getCollection()).find(query).sort(this.sortBy).toArray();
+    return pages.map((p) => this.present(p));
   }
 
   /**
    * Write the fields that were sent onto the page for `date`, creating it if
    * needed. A page that ends up empty is deleted and the blank shape returned.
    * @param {string} date
-   * @param {Object} fields  any of { habits, shortTasks, longTasks, notes }
+   * A legacy page is rewritten in today's shape on its first save.
+   * @param {Object} fields  any of { habits, achieved, notes }
    * @returns {Promise<Object>} the stored page, or the blank shape
    */
   static async upsert(date, fields) {
     const collection = await this.getCollection();
-    const current = await collection.findOne({ date });
+    const stored = await collection.findOne({ date });
+    const current = this.present(stored);
 
     if (this.isEmpty({ ...(current || this.blank(date)), ...fields })) {
       if (current) await collection.deleteOne({ _id: current._id });
       return this.blank(date);
     }
     if (current && Object.keys(fields).length === 0) return current;
+
+    const update = {};
+    if (stored && this.hasLegacy(stored)) {
+      // Keep the folded legacy lines unless this save replaces the list.
+      if (fields.achieved === undefined) fields = { ...fields, achieved: current.achieved };
+      update.$unset = Object.fromEntries(LEGACY_FIELDS.map((f) => [f, ""]));
+    }
 
     // One atomic upsert, so two first saves of the same day can't create two
     // documents. Fields not sent keep their value, or start blank on insert.
@@ -152,7 +181,7 @@ class JournalPage extends BaseModel {
     }
     return collection.findOneAndUpdate(
       { date },
-      { $set: { ...fields, updatedAt: now }, $setOnInsert: onInsert },
+      { ...update, $set: { ...fields, updatedAt: now }, $setOnInsert: onInsert },
       { upsert: true, returnDocument: "after" },
     );
   }
@@ -180,17 +209,17 @@ class JournalPage extends BaseModel {
     return String(name).trim().replace(/[\\*_~]/g, (c) => `\\${c}`);
   }
 
-  /** Repeating tasks and goal habits are habits; the rest wait to be sorted. */
+  /** Repeating tasks and goal habits are habits; the rest are achievements. */
   static isHabitTask(task, headerName) {
     return REPEATING_ECD_TYPES.includes(task.ecd && task.ecd.type) || headerName === GOAL_HABIT_HEADER;
   }
 
   /**
    * Record a task that was just marked done on the page for `date`. A habit
-   * becomes a line under `habits`; anything else goes into `unsorted`. A task
-   * already captured that day is ignored. **Never throws** — a journal
+   * becomes a line under `habits`; anything else a line under `achieved`. A
+   * task already captured that day is ignored. **Never throws** — a journal
    * failure must not fail the task update that triggered it.
-   * @returns {Promise<"habits"|"unsorted"|null>} where it went, or null
+   * @returns {Promise<"habits"|"achieved"|null>} where it went, or null
    */
   static async captureDone(date, task, headerName) {
     try {
@@ -208,11 +237,11 @@ class JournalPage extends BaseModel {
       );
 
       // 2. Append, unless this task was already captured today.
-      const target = this.isHabitTask(task, headerName) ? "habits" : "unsorted";
+      const target = this.isHabitTask(task, headerName) ? "habits" : "achieved";
       const result = await collection.updateOne(
         { date, capturedTaskIds: { $ne: taskId } },
         {
-          $push: target === "habits" ? { habits: text } : { unsorted: { taskId, text } },
+          $push: { [target]: text },
           $addToSet: { capturedTaskIds: taskId },
           $set: { updatedAt: now },
         },
@@ -222,30 +251,6 @@ class JournalPage extends BaseModel {
       console.error("Journal capture failed:", err.message);
       return null;
     }
-  }
-
-  /**
-   * File one unsorted done task: append its line to `shortTasks` or
-   * `longTasks`, or drop it ("skip"). A page left empty is deleted.
-   * @returns {Promise<Object|null>} the page after the move, the blank page if
-   *   it was deleted, or null when no such unsorted task is on that day
-   */
-  static async sortUnsorted(date, taskId, to) {
-    const collection = await this.getCollection();
-    const page = await collection.findOne({ date, "unsorted.taskId": taskId });
-    if (!page) return null;
-    const entry = page.unsorted.find((e) => e.taskId === taskId);
-
-    const update = { $pull: { unsorted: { taskId } }, $set: { updatedAt: this.stamp() } };
-    if (to !== "skip") update.$push = { [to]: entry.text };
-    const updated = await collection.findOneAndUpdate({ _id: page._id }, update, {
-      returnDocument: "after",
-    });
-    if (this.isEmpty(updated)) {
-      await collection.deleteOne({ _id: updated._id });
-      return this.blank(date);
-    }
-    return updated;
   }
 
   /**

@@ -125,7 +125,7 @@ router.post("/", createTask);
  *                   Optional "YYYY-MM-DD" — the client's local day. When this
  *                   update marks the task done, the task is captured on that
  *                   day's journal page (a repeating task or goal habit as a
- *                   habit line, anything else into the page's unsorted tray).
+ *                   habit line, anything else as an "Achieved Today" line).
  *                   Without it the server uses today in JOURNAL_TIMEZONE
  *                   (default America/New_York). Never written to the task.
  *                 example: "2026-12-04"

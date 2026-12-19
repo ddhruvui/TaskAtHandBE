@@ -208,10 +208,8 @@ interface JournalPage {
   _id: string | null; // MongoDB ObjectId; null for a day nothing has been written on
   date: string; // "YYYY-MM-DD" — the client's local day; one page per date
   habits: string[]; // Pointer lines, in order
-  shortTasks: string[]; // Pointer lines, in order
-  longTasks: string[]; // Pointer lines, in order
+  achieved: string[]; // "Achieved Today" pointer lines, in order
   notes: string; // Free-form text, may contain "\n"
-  unsorted: { taskId: string; text: string }[]; // Done tasks waiting to be filed as short/long
   capturedTaskIds: string[]; // Tasks already captured on this page (dedupe)
   createdAt: string | null; // ISO 8601 timestamp (null on a blank page)
   updatedAt: string | null; // ISO 8601 timestamp (null on a blank page)
@@ -222,8 +220,8 @@ One page per day for the Journal. **Kept apart from the cron, archive, stats
 and insights**, and nothing written carries from one page to the next. The
 one link to tasks: a task ticked done (`PUT /tasks/:id` with `done: true`) is
 captured on that day's page — a repeating task or goal habit as a line under
-`habits`, anything else into `unsorted` until the user files it as a short or
-long task (`POST /journal/:date/sort`). Captured lines are plain, editable
+`habits`, anything else as a line under `achieved` ("Achieved Today").
+Captured lines are plain, editable
 lines; un-ticking the task leaves them. Lines and notes are plain strings
 with inline formatting markers the clients render: `**bold**`,
 `__underline__`, `~~strike~~`; a backslash escapes a marker character
@@ -232,8 +230,12 @@ may start with one or two tab characters — its **nesting level** under the
 line above, like a book's outline: the clients show a level-0 line as "–",
 level 1 numbered "1.", "2." and level 2 lettered "a.", "b." (numbering
 restarts under each parent). `PUT` keeps at most two leading tabs. A page left with no
-lines, no notes and nothing unsorted is deleted, so a stored page always has
-content.
+lines and no notes is deleted, so a stored page always has content.
+
+A page saved before Achieved Today replaced the Short tasks / Long tasks lists
+(and the `unsorted` tray) is answered with those lines folded into `achieved`
+— short, long, then unsorted — and never shows the old fields; its next `PUT`
+rewrites it in this shape.
 
 ---
 
@@ -702,7 +704,7 @@ Updates a task. All body fields are optional — send only what needs to change.
 
 > `headerId` is **not** updatable after creation.
 
-> **`journalDate`** names the journal page a task is captured on when this update marks it done (`done` false → true). A repeating task (`day_of_week`, `day_of_month`, `day_of_year`) or a task under "One Step At A Time" is appended to that page's `habits` as a plain line; any other task goes into the page's `unsorted` tray to be filed with `POST /journal/:date/sort`. A task is captured at most once per day (`capturedTaskIds`), un-ticking never removes the line, and marker characters in the name are escaped. Without `journalDate` the server uses today in `JOURNAL_TIMEZONE` (default `America/New_York`). The capture never fails the task update. Never written to the task document; a malformed value returns `400`.
+> **`journalDate`** names the journal page a task is captured on when this update marks it done (`done` false → true). A repeating task (`day_of_week`, `day_of_month`, `day_of_year`) or a task under "One Step At A Time" is appended to that page's `habits` as a plain line; any other task is appended to the page's `achieved` ("Achieved Today") list. A task is captured at most once per day (`capturedTaskIds`), un-ticking never removes the line, and marker characters in the name are escaped. Without `journalDate` the server uses today in `JOURNAL_TIMEZONE` (default `America/New_York`). The capture never fails the task update. Never written to the task document; a malformed value returns `400`.
 
 > Changing `ecd` also logs a `task_rescheduled` event to the TaskArchive (with a `pushedLater` flag when a one-time date moves later). Toggling `done` sets/clears `doneAt`.
 
@@ -1408,8 +1410,7 @@ Upsert: creates the page if needed and changes only the fields sent.
 ```json
 {
   "habits": ["**Dhun** - 100ct", "Walk"],
-  "shortTasks": ["Call the bank"],
-  "longTasks": ["__Tax__ documents"],
+  "achieved": ["Call the bank", "__Tax__ documents"],
   "notes": "Quiet day.\n~~Gym~~ tomorrow."
 }
 ```
@@ -1427,23 +1428,8 @@ Upsert: creates the page if needed and changes only the fields sent.
 **Response `200`:** the saved `JournalPage` (or the blank page).
 **Error `400`:** an invalid date or field.
 
-`unsorted` and `capturedTaskIds` are server-owned: a `PUT` never changes them.
-
-### `POST /journal/:date/sort`
-
-Files a done task waiting in the page's `unsorted` tray.
-
-```json
-{ "taskId": "507f1f77bcf86cd799439011", "to": "shortTasks" }
-```
-
-`to` is `"shortTasks"` or `"longTasks"` (the task's line is appended to that
-list) or `"skip"` (it is dropped). A page left empty is deleted and the blank
-page returned.
-
-**Response `200`:** the page after the move. **Error `400`:** invalid date,
-missing `taskId`, or another `to` (`'to must be one of "shortTasks", "longTasks", "skip"'`).
-**Error `404`:** that task isn't waiting on that day.
+`capturedTaskIds` is server-owned: a `PUT` never changes it. Old clients'
+`shortTasks` / `longTasks` fields are ignored.
 
 ### `DELETE /journal/:date`
 

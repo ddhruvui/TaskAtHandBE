@@ -4,7 +4,6 @@ const {
   getJournalPages,
   getJournalPage,
   saveJournalPage,
-  sortJournalTask,
   deleteJournalPage,
 } = require("../controllers/journalController");
 
@@ -91,12 +90,11 @@ router.get("/:date", getJournalPage);
  *                 type: array
  *                 items: { type: string }
  *                 example: ["**Dhun** - 100ct"]
- *               shortTasks:
+ *               achieved:
  *                 type: array
  *                 items: { type: string }
- *               longTasks:
- *                 type: array
- *                 items: { type: string }
+ *                 description: The "Achieved Today" lines
+ *                 example: ["Call the bank"]
  *               notes:
  *                 type: string
  *     responses:
@@ -110,51 +108,6 @@ router.get("/:date", getJournalPage);
  *         description: Validation error
  */
 router.put("/:date", saveJournalPage);
-
-/**
- * @openapi
- * /journal/{date}/sort:
- *   post:
- *     tags: [Journal]
- *     summary: File a done task from the page's unsorted tray
- *     description: >
- *       A task ticked done that is not a habit (repeating or "One Step At A
- *       Time") is captured into the day's `unsorted` tray. This files it as a
- *       short or long task (its line is appended to that list) or drops it
- *       (`skip`). A page left empty is deleted and the blank page returned.
- *     parameters:
- *       - in: path
- *         name: date
- *         required: true
- *         schema:
- *           type: string
- *           example: "2026-12-04"
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [taskId, to]
- *             properties:
- *               taskId:
- *                 type: string
- *               to:
- *                 type: string
- *                 enum: [shortTasks, longTasks, skip]
- *     responses:
- *       200:
- *         description: The page after the move (or the blank page)
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/JournalPage'
- *       400:
- *         description: Invalid date, missing taskId or unknown `to`
- *       404:
- *         description: That task is not waiting in the day's tray
- */
-router.post("/:date/sort", sortJournalTask);
 
 /**
  * @openapi

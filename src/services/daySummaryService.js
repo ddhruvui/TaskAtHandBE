@@ -22,7 +22,7 @@ const { insightModel } = require("./insightsService");
  * time zone — the live task while it exists (it has the notes), then its
  * `task_completed` archive event once the nightly cron has deleted it.
  * Habits (repeating ECDs and "One Step At A Time" goal habits) are left out,
- * the same rule the journal uses to keep them off its short/long lists.
+ * the same rule the journal uses to keep them off its "Achieved Today" list.
  *
  * The split of work mirrors the insights service: picking, grouping, the line
  * budget and the fallback are exact JS; the model only writes prose.
