@@ -167,26 +167,14 @@ const options = {
             },
             date: { type: "string", example: "2026-12-04" },
             habits: { type: "array", items: { type: "string" }, example: ["**Dhun** - 100ct"] },
-            shortTasks: {
+            achieved: {
               type: "array",
               items: { type: "string" },
-              description: "Pointer lines; up to two leading tabs give a line's nesting level",
+              description:
+                "\"Achieved Today\" pointer lines; up to two leading tabs give a line's nesting level. Tasks ticked done that aren't habits are appended here.",
               example: ["Call the bank", "\tAsk about fees"],
             },
-            longTasks: { type: "array", items: { type: "string" }, example: ["Finish tax documents"] },
             notes: { type: "string", example: "Quiet day. ~~Gym~~ moved to tomorrow." },
-            unsorted: {
-              type: "array",
-              description:
-                "Done tasks waiting to be filed as a short or long task (POST /journal/{date}/sort)",
-              items: {
-                type: "object",
-                properties: {
-                  taskId: { type: "string" },
-                  text: { type: "string", example: "Call the bank" },
-                },
-              },
-            },
             capturedTaskIds: {
               type: "array",
               items: { type: "string" },

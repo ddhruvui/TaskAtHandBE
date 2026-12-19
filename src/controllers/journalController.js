@@ -4,9 +4,7 @@ const {
   ValidationError,
   isDateString,
   optionalText,
-  requiredString,
   requireArray,
-  oneOf,
   definedFields,
 } = require("../utils/validate");
 
@@ -105,34 +103,10 @@ const saveJournalPage = route(
     const body = req.body || {};
     const fields = definedFields({
       habits: optionalLines(body.habits, "Journal habits"),
-      shortTasks: optionalLines(body.shortTasks, "Journal shortTasks"),
-      longTasks: optionalLines(body.longTasks, "Journal longTasks"),
+      achieved: optionalLines(body.achieved, "Journal achieved"),
       notes: optionalNotes(body.notes),
     });
     res.json(await JournalPage.upsert(date, fields));
-  },
-);
-
-/**
- * POST /journal/:date/sort
- * File a done task waiting in the page's `unsorted` tray: `{ taskId, to }`
- * with `to` "shortTasks", "longTasks" or "skip" (drop it). 404 when that task
- * isn't waiting on that day.
- */
-const sortJournalTask = route(
-  { action: "sorting journal task", failure: "Failed to sort journal task" },
-  async (req, res) => {
-    const date = journalDate(req.params.date);
-    const body = req.body || {};
-    const taskId = requiredString(body.taskId, "taskId");
-    const to = oneOf(
-      body.to,
-      JournalPage.SORT_TARGETS,
-      'to must be one of "shortTasks", "longTasks", "skip"',
-    );
-    res.json(
-      requireFound(await JournalPage.sortUnsorted(date, taskId, to), "Unsorted task not found"),
-    );
   },
 );
 
@@ -153,6 +127,5 @@ module.exports = {
   getJournalPages,
   getJournalPage,
   saveJournalPage,
-  sortJournalTask,
   deleteJournalPage,
 };

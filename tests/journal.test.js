@@ -28,10 +28,8 @@ describe("Journal pages", () => {
         _id: null,
         date: "2026-12-04",
         habits: [],
-        shortTasks: [],
-        longTasks: [],
+        achieved: [],
         notes: "",
-        unsorted: [],
         capturedTaskIds: [],
         createdAt: null,
         updatedAt: null,
@@ -59,11 +57,10 @@ describe("Journal pages", () => {
   });
 
   describe("PUT /journal/:date", () => {
-    test("creates a page with all four sections", async () => {
+    test("creates a page with all three sections", async () => {
       const body = {
         habits: ["**Dhun** - 100ct", "Walk"],
-        shortTasks: ["Call the bank"],
-        longTasks: ["__Tax__ documents"],
+        achieved: ["Call the bank", "__Tax__ documents"],
         notes: "Quiet day.\n~~Gym~~ tomorrow.",
       };
       const res = await request(app).put("/journal/2026-12-04").send(body).expect(200);
@@ -81,12 +78,11 @@ describe("Journal pages", () => {
         .expect(200);
       const res = await request(app)
         .put("/journal/2026-12-04")
-        .send({ shortTasks: ["Groceries"] })
+        .send({ achieved: ["Groceries"] })
         .expect(200);
       expect(res.body.habits).toEqual(["Walk"]);
       expect(res.body.notes).toBe("Keep me");
-      expect(res.body.shortTasks).toEqual(["Groceries"]);
-      expect(res.body.longTasks).toEqual([]);
+      expect(res.body.achieved).toEqual(["Groceries"]);
     });
 
     test("a partial first save starts the other sections blank", async () => {
@@ -95,8 +91,7 @@ describe("Journal pages", () => {
         .send({ notes: "Only notes" })
         .expect(200);
       expect(res.body.habits).toEqual([]);
-      expect(res.body.shortTasks).toEqual([]);
-      expect(res.body.longTasks).toEqual([]);
+      expect(res.body.achieved).toEqual([]);
     });
 
     test("keeps one document per day across saves", async () => {
@@ -106,11 +101,11 @@ describe("Journal pages", () => {
     });
 
     test("pages for different days are independent (nothing carries over)", async () => {
-      await request(app).put("/journal/2026-12-03").send({ habits: ["Walk"], longTasks: ["Tax"] });
+      await request(app).put("/journal/2026-12-03").send({ habits: ["Walk"], achieved: ["Tax"] });
       const res = await request(app).get("/journal/2026-12-04").expect(200);
       expect(res.body._id).toBeNull();
       expect(res.body.habits).toEqual([]);
-      expect(res.body.longTasks).toEqual([]);
+      expect(res.body.achieved).toEqual([]);
     });
 
     test("trims lines, joins newlines and drops blank lines", async () => {
@@ -124,9 +119,9 @@ describe("Journal pages", () => {
     test("keeps up to two leading tabs as a line's nesting level", async () => {
       const res = await request(app)
         .put("/journal/2026-12-04")
-        .send({ shortTasks: ["Project", "\t Web  ", "\t\tDates", "\t\t\t\tToo deep", "\t\t  ", "\tLine\nbreak"] })
+        .send({ achieved: ["Project", "\t Web  ", "\t\tDates", "\t\t\t\tToo deep", "\t\t  ", "\tLine\nbreak"] })
         .expect(200);
-      expect(res.body.shortTasks).toEqual(["Project", "\tWeb", "\t\tDates", "\t\tToo deep", "\tLine break"]);
+      expect(res.body.achieved).toEqual(["Project", "\tWeb", "\t\tDates", "\t\tToo deep", "\tLine break"]);
     });
 
     test("normalises CRLF and trims trailing space in notes", async () => {
@@ -139,15 +134,15 @@ describe("Journal pages", () => {
 
     test("stores formatting markers verbatim", async () => {
       const line = "**b** __u__ ~~s~~ \\*literal\\*";
-      const res = await request(app).put("/journal/2026-12-04").send({ shortTasks: [line] }).expect(200);
-      expect(res.body.shortTasks).toEqual([line]);
+      const res = await request(app).put("/journal/2026-12-04").send({ achieved: [line] }).expect(200);
+      expect(res.body.achieved).toEqual([line]);
     });
 
     test("deletes the page when it is saved empty", async () => {
       await request(app).put("/journal/2026-12-04").send({ habits: ["Walk"] }).expect(200);
       const res = await request(app)
         .put("/journal/2026-12-04")
-        .send({ habits: [], shortTasks: [], longTasks: [], notes: "" })
+        .send({ habits: [], achieved: [], notes: "" })
         .expect(200);
       expect(res.body._id).toBeNull();
       expect(await countPages()).toBe(0);
@@ -170,8 +165,8 @@ describe("Journal pages", () => {
 
     test.each([
       [{ habits: "Walk" }, /habits must be an array of strings/],
-      [{ shortTasks: [1] }, /shortTasks must be an array of strings/],
-      [{ longTasks: [null] }, /longTasks must be an array of strings/],
+      [{ achieved: [1] }, /achieved must be an array of strings/],
+      [{ achieved: [null] }, /achieved must be an array of strings/],
       [{ notes: 5 }, /notes must be a string/],
       [{ habits: ["x".repeat(2001)] }, /at most 2000 characters/],
       [{ habits: Array(201).fill("x") }, /at most 200 lines/],
@@ -270,7 +265,7 @@ describe("Journal capture of done tasks", () => {
     await tick(id);
     const page = (await request(app).get("/journal/2026-12-04")).body;
     expect(page.habits).toEqual(["Dhun - 100ct"]);
-    expect(page.unsorted).toEqual([]);
+    expect(page.achieved).toEqual([]);
     expect(page.capturedTaskIds).toEqual([id]);
   });
 
@@ -290,18 +285,15 @@ describe("Journal capture of done tasks", () => {
     expect((await request(app).get("/journal/2026-12-04")).body.habits).toEqual(["Wake up at 6"]);
   });
 
-  test("a one-time task waits in the unsorted tray", async () => {
+  test("a one-time or undated task becomes an Achieved Today line", async () => {
     const id = await makeTask("Call the bank", { type: "date", value: "2026-12-04" });
     const undated = await makeTask("Fix tap");
     await tick(id);
     await tick(undated);
     const page = (await request(app).get("/journal/2026-12-04")).body;
-    expect(page.unsorted).toEqual([
-      { taskId: id, text: "Call the bank" },
-      { taskId: undated, text: "Fix tap" },
-    ]);
-    expect(page.shortTasks).toEqual([]);
+    expect(page.achieved).toEqual(["Call the bank", "Fix tap"]);
     expect(page.habits).toEqual([]);
+    expect(page.capturedTaskIds).toEqual([id, undated]);
   });
 
   test("capture goes onto the page for the journalDate sent", async () => {
@@ -328,14 +320,20 @@ describe("Journal capture of done tasks", () => {
     expect((await request(app).get("/journal/2026-12-04")).body.habits).toEqual(["Walk"]);
   });
 
-  test("a save from the client does not wipe the tray", async () => {
+  test("appends after Achieved Today lines already written", async () => {
+    await request(app).put("/journal/2026-12-04").send({ achieved: ["Groceries"] });
     const id = await makeTask("Call the bank");
     await tick(id);
-    const res = await request(app)
-      .put("/journal/2026-12-04")
-      .send({ habits: [], shortTasks: [], longTasks: [], notes: "" })
-      .expect(200);
-    expect(res.body.unsorted).toEqual([{ taskId: id, text: "Call the bank" }]);
+    const page = (await request(app).get("/journal/2026-12-04")).body;
+    expect(page.achieved).toEqual(["Groceries", "Call the bank"]);
+  });
+
+  test("un-ticking an achievement leaves its line, re-ticking does not add it twice", async () => {
+    const id = await makeTask("Call the bank");
+    await tick(id);
+    await tick(id, "2026-12-04", false);
+    await tick(id);
+    expect((await request(app).get("/journal/2026-12-04")).body.achieved).toEqual(["Call the bank"]);
   });
 
   test("escapes formatting characters in task names", async () => {
@@ -373,49 +371,78 @@ describe("Journal capture of done tasks", () => {
     expect(res.body).not.toHaveProperty("journalDate");
   });
 
-  describe("POST /journal/:date/sort", () => {
-    let taskId;
-    beforeEach(async () => {
-      taskId = await makeTask("Call the bank");
-      await tick(taskId);
-    });
+  test("POST /journal/:date/sort is gone", async () => {
+    await request(app).post("/journal/2026-12-04/sort").send({ taskId: "x", to: "skip" }).expect(404);
+  });
+});
 
-    test.each([
-      ["shortTasks", "shortTasks"],
-      ["longTasks", "longTasks"],
-    ])("files a task under %s", async (to, field) => {
-      const res = await request(app).post("/journal/2026-12-04/sort").send({ taskId, to }).expect(200);
-      expect(res.body[field]).toEqual(["Call the bank"]);
-      expect(res.body.unsorted).toEqual([]);
-    });
+describe("Journal pages saved before Achieved Today", () => {
+  const legacy = {
+    date: "2026-12-04",
+    habits: ["Walk"],
+    shortTasks: ["Call the bank", "\tAsk about fees"],
+    longTasks: ["Tax"],
+    notes: "Old page",
+    unsorted: [{ taskId: "t1", text: "Fix tap" }],
+    capturedTaskIds: ["t1"],
+    createdAt: new Date("2026-12-04T10:00:00Z"),
+    updatedAt: new Date("2026-12-04T10:00:00Z"),
+  };
 
-    test("appends after lines already written", async () => {
-      await request(app).put("/journal/2026-12-04").send({ shortTasks: ["Groceries"] });
-      const res = await request(app)
-        .post("/journal/2026-12-04/sort")
-        .send({ taskId, to: "shortTasks" })
-        .expect(200);
-      expect(res.body.shortTasks).toEqual(["Groceries", "Call the bank"]);
-    });
+  async function storeLegacy(page = legacy) {
+    const db = await getDatabase();
+    await db.collection("JournalPages-Test").insertOne({ ...page });
+  }
 
-    test("skip drops it, and deletes a page left empty", async () => {
-      const res = await request(app).post("/journal/2026-12-04/sort").send({ taskId, to: "skip" }).expect(200);
-      expect(res.body._id).toBeNull();
-      expect(await countPages()).toBe(0);
-    });
+  async function stored() {
+    const db = await getDatabase();
+    return db.collection("JournalPages-Test").findOne({ date: "2026-12-04" });
+  }
 
-    test("404 when the task isn't waiting on that day", async () => {
-      await request(app).post("/journal/2026-12-04/sort").send({ taskId, to: "shortTasks" }).expect(200);
-      await request(app).post("/journal/2026-12-04/sort").send({ taskId, to: "shortTasks" }).expect(404);
-      await request(app).post("/journal/2026-12-05/sort").send({ taskId, to: "longTasks" }).expect(404);
-    });
+  beforeAll(async () => {
+    await connectDB();
+  });
 
-    test.each([
-      [{ to: "shortTasks" }, /taskId/],
-      [{ taskId: "x", to: "habits" }, /to must be one of/],
-    ])("rejects %j", async (body, message) => {
-      const res = await request(app).post("/journal/2026-12-04/sort").send(body).expect(400);
-      expect(res.body.error).toMatch(message);
-    });
+  beforeEach(async () => {
+    await clearCollection();
+  });
+
+  test("GET folds short, long and unsorted tasks into achieved", async () => {
+    await storeLegacy();
+    const res = await request(app).get("/journal/2026-12-04").expect(200);
+    expect(res.body.achieved).toEqual(["Call the bank", "\tAsk about fees", "Tax", "Fix tap"]);
+    expect(res.body.habits).toEqual(["Walk"]);
+    for (const f of ["shortTasks", "longTasks", "unsorted"]) expect(res.body).not.toHaveProperty(f);
+  });
+
+  test("GET /journal lists legacy pages folded too", async () => {
+    await storeLegacy();
+    const res = await request(app).get("/journal").expect(200);
+    expect(res.body[0].achieved).toEqual(["Call the bank", "\tAsk about fees", "Tax", "Fix tap"]);
+    expect(res.body[0]).not.toHaveProperty("shortTasks");
+  });
+
+  test("a save that doesn't send achieved keeps the folded lines and drops the legacy fields", async () => {
+    await storeLegacy();
+    const res = await request(app).put("/journal/2026-12-04").send({ notes: "New" }).expect(200);
+    expect(res.body.achieved).toEqual(["Call the bank", "\tAsk about fees", "Tax", "Fix tap"]);
+    expect(res.body.notes).toBe("New");
+    const doc = await stored();
+    expect(doc.achieved).toEqual(["Call the bank", "\tAsk about fees", "Tax", "Fix tap"]);
+    for (const f of ["shortTasks", "longTasks", "unsorted"]) expect(doc).not.toHaveProperty(f);
+  });
+
+  test("a save that sends achieved replaces it", async () => {
+    await storeLegacy();
+    const res = await request(app).put("/journal/2026-12-04").send({ achieved: ["Tax"] }).expect(200);
+    expect(res.body.achieved).toEqual(["Tax"]);
+    expect(await stored()).not.toHaveProperty("shortTasks");
+  });
+
+  test("a legacy page holding only unsorted tasks is not empty", async () => {
+    await storeLegacy({ date: "2026-12-04", habits: [], shortTasks: [], longTasks: [], notes: "", unsorted: [{ taskId: "t1", text: "Fix tap" }], capturedTaskIds: ["t1"] });
+    const res = await request(app).put("/journal/2026-12-04").send({ habits: [] }).expect(200);
+    expect(res.body._id).toBeTruthy();
+    expect(res.body.achieved).toEqual(["Fix tap"]);
   });
 });

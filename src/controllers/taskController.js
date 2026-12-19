@@ -119,7 +119,7 @@ const updateTask = route(
     requireFound(updated, "Task not found");
 
     // A task that just became done is written into that day's journal page:
-    // a habit as a line, anything else into the page's "unsorted" tray.
+    // a habit under `habits`, anything else under `achieved` ("Achieved Today").
     if (before && !before.done && updated.done) {
       const header = await Header.findById(updated.headerId).catch(() => null);
       await JournalPage.captureDone(journalDate || JournalPage.todayIn(), updated, header ? header.name : null);

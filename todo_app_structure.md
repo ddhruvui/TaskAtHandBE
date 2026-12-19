@@ -315,10 +315,8 @@ a project is backfilled, and a header pointing at a deleted project has its
   "_id": "ObjectId",
   "date": "YYYY-MM-DD (the client's local day; unique)",
   "habits": ["string (pointer line)"],
-  "shortTasks": ["string (pointer line)"],
-  "longTasks": ["string (pointer line)"],
+  "achieved": ["string (pointer line — the \"Achieved Today\" section)"],
   "notes": "string (free-form, may contain \\n)",
-  "unsorted": [{ "taskId": "string", "text": "string" }],
   "capturedTaskIds": ["string"],
   "createdAt": "ISO string",
   "updatedAt": "ISO string"
@@ -332,14 +330,19 @@ a project is backfilled, and a header pointing at a deleted project has its
   the request's `journalDate` (the client's local day; without it, today in
   `JOURNAL_TIMEZONE`, default `America/New_York`). A repeating task
   (`day_of_week`, `day_of_month`, `day_of_year`) or one under "One Step At A
-  Time" is appended to `habits`; anything else is pushed onto `unsorted`
-  (`{ taskId, text }`) until `POST /journal/:date/sort` files it under
-  `shortTasks` / `longTasks` or drops it. `capturedTaskIds` makes the capture
+  Time" is appended to `habits`; anything else is appended to `achieved`
+  ("Achieved Today"). `capturedTaskIds` makes the capture
   once-per-day (un-tick + re-tick adds nothing), captured lines are plain
   lines afterwards (un-ticking leaves them), the name's marker characters are
   escaped, and the capture never throws — a journal failure never fails the
-  task update. `unsorted`/`capturedTaskIds` are server-owned; `PUT
-  /journal/:date` never touches them.
+  task update. `capturedTaskIds` is server-owned; `PUT /journal/:date` never
+  touches it.
+- **Legacy pages** (saved before 2026-12-18) may still carry `shortTasks`,
+  `longTasks` and an `unsorted` tray of `{ taskId, text }`. `JournalPage.present`
+  folds them into `achieved` on every read — short, then long, then unsorted
+  texts, then any `achieved` lines — and the page's next `PUT` writes that
+  list and `$unset`s the three legacy fields. There is no migration script
+  and no `/sort` endpoint any more.
 - Keyed by `date`, not id: the routes take `/journal/:date`, `PUT` is an
   atomic upsert (`findOneAndUpdate` with `upsert`), and the model ensures a
   unique index on `date`, so there is one document per day.
@@ -353,7 +356,7 @@ a project is backfilled, and a header pointing at a deleted project has its
   those leading tabs survive the trim, extras are cut to two, and a line that
   is only tabs is dropped. Notes get CRLF → LF
   and a trailing trim. Limits: 200 lines × 2000 chars per list, 20000-char notes.
-- **A page with no lines, no notes and nothing unsorted is not stored**: saving it empty deletes
+- **A page with no lines and no notes is not stored**: saving it empty deletes
   the document, and `GET /journal/:date` answers a blank page (`_id: null`) for
   any day without one.
 
@@ -1611,16 +1614,9 @@ Stored pages, oldest `date` first. Optional inclusive `?from=` / `?to=`
 
 #### `PUT /journal/:date`
 
-Partial upsert of `{ habits?, shortTasks?, longTasks?, notes? }` → **200** with
+Partial upsert of `{ habits?, achieved?, notes? }` → **200** with
 the page. A page left empty is deleted and the blank page returned. **400** on
 an invalid date or field.
-
-#### `POST /journal/:date/sort`
-
-`{ taskId, to }` with `to` `"shortTasks"` / `"longTasks"` / `"skip"` → **200**
-with the page (the unsorted entry moved onto that list, or dropped; an emptied
-page is deleted and the blank page returned). **400** on an invalid date,
-missing `taskId` or another `to`; **404** when that task isn't waiting there.
 
 #### `DELETE /journal/:date`
 

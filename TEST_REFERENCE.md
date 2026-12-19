@@ -321,11 +321,11 @@ Journal pages — one per day, keyed by `date`, kept apart from tasks. Nothing c
 
 | Test                                                  | What it checks                                                                 |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------ |
-| returns a blank page for a day nothing was written on | `GET /journal/:date` → 200 with `_id: null`, empty lists (incl. `unsorted`, `capturedTaskIds`), `notes: ""`; nothing stored |
+| returns a blank page for a day nothing was written on | `GET /journal/:date` → 200 with `_id: null`, empty lists (`habits`, `achieved`, `capturedTaskIds`), `notes: ""`; nothing stored |
 | returns the stored page                               | A saved page comes back with its `_id` and lines                               |
 | rejects invalid date %s                               | `2026-13-01`, `2026-02-30`, `04-12-2026`, `today` → 400 "valid YYYY-MM-DD"     |
-| creates a page with all four sections                 | `PUT` → 200 with every field, `_id`, timestamps; one document stored           |
-| only changes the fields sent                          | A second `PUT { shortTasks }` keeps habits and notes                           |
+| creates a page with all three sections                | `PUT` → 200 with every field, `_id`, timestamps; one document stored           |
+| only changes the fields sent                          | A second `PUT { achieved }` keeps habits and notes                           |
 | a partial first save starts the other sections blank  | `PUT { notes }` on a new day → lists are `[]`                                  |
 | keeps one document per day across saves               | Two saves of the same day → one document                                       |
 | pages for different days are independent (nothing carries over) | Writing yesterday leaves today blank                                |
@@ -352,24 +352,33 @@ Ticking a task done (`PUT /tasks/:id { done: true, journalDate }`) writes it int
 
 | Test                                                  | What it checks                                                                 |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------ |
-| a repeating task ticked done becomes a habit line     | `day_of_week` task → `habits`, nothing unsorted, id in `capturedTaskIds`       |
+| a repeating task ticked done becomes a habit line     | `day_of_week` task → `habits`, nothing achieved, id in `capturedTaskIds`       |
 | a %s task is a habit too                              | `day_of_month` and `day_of_year` tasks → `habits`                              |
 | a task under One Step At A Time is a habit            | Goal-habit header → `habits` whatever the ECD                                  |
-| a one-time task waits in the unsorted tray            | Dated and undated tasks → `unsorted` as `{ taskId, text }`, in tick order      |
+| a one-time or undated task becomes an Achieved Today line | Dated and undated tasks → `achieved` lines, in tick order; ids in `capturedTaskIds` |
 | capture goes onto the page for the journalDate sent   | The page for `journalDate`, not another day                                    |
 | appends to a page that already has writing            | Existing lines and notes kept; habit appended                                  |
 | un-ticking leaves the line, re-ticking does not add it twice | Line stays after undo; second tick is a no-op                           |
-| a save from the client does not wipe the tray         | `PUT /journal/:date` leaves `unsorted` alone                                   |
+| appends after Achieved Today lines already written    | Captured line goes after existing `achieved` lines                             |
+| un-ticking an achievement leaves its line, re-ticking does not add it twice | Same dedupe as habits, for `achieved`                          |
 | escapes formatting characters in task names           | `_`, `*`, `~`, `\` in a name are backslash-escaped                            |
 | updates that don't mark a task done capture nothing   | A rename with `journalDate` stores no page                                     |
 | without a journalDate the page for today in JOURNAL_TIMEZONE is used | Fallback date from `JournalPage.todayIn()`                      |
 | rejects a malformed journalDate                       | `"4/12"` → 400 naming `journalDate`                                            |
 | journalDate is never stored on the task               | Response has no `journalDate`                                                  |
-| files a task under %s                                 | `POST /journal/:date/sort` with `shortTasks` / `longTasks` → line appended there, tray emptied |
-| appends after lines already written                   | Filed line goes after existing short tasks                                     |
-| skip drops it, and deletes a page left empty          | `to: "skip"` on an otherwise empty page → blank page, no document              |
-| 404 when the task isn't waiting on that day           | Already filed, or another day → 404                                            |
-| rejects %j                                            | Missing `taskId`, unknown `to` → 400                                           |
+| POST /journal/:date/sort is gone                      | The old tray-filing route → 404                                                |
+
+### Journal pages saved before Achieved Today
+
+Pages stored with the old `shortTasks` / `longTasks` / `unsorted` fields (inserted directly into the DB).
+
+| Test                                                  | What it checks                                                                 |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
+| GET folds short, long and unsorted tasks into achieved | `achieved` = short, long, then unsorted texts; legacy fields absent           |
+| GET /journal lists legacy pages folded too            | The range listing folds the same way                                           |
+| a save that doesn't send achieved keeps the folded lines and drops the legacy fields | `PUT { notes }` stores the folded `achieved` and `$unset`s the legacy fields |
+| a save that sends achieved replaces it                | `PUT { achieved }` wins over the folded lines                                  |
+| a legacy page holding only unsorted tasks is not empty | Not deleted by a save; its tray text survives in `achieved`                   |
 
 ---
 
