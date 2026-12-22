@@ -171,14 +171,14 @@ const options = {
               type: "array",
               items: { type: "string" },
               description:
-                "\"Achieved Today\" pointer lines; up to two leading tabs give a line's nesting level. Tasks ticked done that aren't habits are appended here.",
+                "\"Achieved Today\" pointer lines; up to two leading tabs give a line's nesting level. The nightly cron adds the finished day's summary below what is already here.",
               example: ["Call the bank", "\tAsk about fees"],
             },
             notes: { type: "string", example: "Quiet day. ~~Gym~~ moved to tomorrow." },
             capturedTaskIds: {
               type: "array",
               items: { type: "string" },
-              description: "Tasks already captured on this page (a re-tick adds nothing)",
+              description: "Tasks already on this page, as a habit line or in the summary (nothing is added twice)",
             },
             createdAt: { type: "string", format: "date-time", nullable: true },
             updatedAt: { type: "string", format: "date-time", nullable: true },
@@ -570,6 +570,21 @@ const options = {
                 "Whether the run's day fell inside a booked vacation. No cron step behaves differently; it explains why insightSkipped may be 'vacation' and why the stats snapshot is frozen.",
               example: false,
             },
+            journalDaysWritten: {
+              type: "array",
+              items: { type: "string" },
+              example: ["2026-12-21"],
+              description:
+                "Finished days whose summary was added to the journal's Achieved Today at the start of this run.",
+            },
+            journalSkipped: {
+              type: "string",
+              enum: ["opted-out", "test-env", "no-api-key", "nothing-new", "busy", "error"],
+              example: "nothing-new",
+              description:
+                'Why a day\'s summary was not added. "busy" and "error" days are tried again on the next runs (three days back); journalError carries the message of an "error".',
+            },
+            journalError: { type: "string", example: "API key not valid" },
             tasksDeleted: { type: "integer", example: 2 },
             tasksMarkedUndone: { type: "integer", example: 3 },
             tasksClamped: { type: "integer", example: 1 },
@@ -794,6 +809,21 @@ const options = {
                 "Whether the run's day fell inside a booked vacation. No cron step behaves differently; it explains why insightSkipped may be 'vacation' and why the stats snapshot is frozen.",
               example: false,
             },
+            journalDaysWritten: {
+              type: "array",
+              items: { type: "string" },
+              example: ["2026-12-21"],
+              description:
+                "Finished days whose summary was added to the journal's Achieved Today at the start of this run.",
+            },
+            journalSkipped: {
+              type: "string",
+              enum: ["opted-out", "test-env", "no-api-key", "nothing-new", "busy", "error"],
+              example: "nothing-new",
+              description:
+                'Why a day\'s summary was not added. "busy" and "error" days are tried again on the next runs (three days back); journalError carries the message of an "error".',
+            },
+            journalError: { type: "string", example: "API key not valid" },
             tasksDeleted: { type: "integer", example: 2 },
             tasksMarkedUndone: { type: "integer", example: 3 },
             tasksClamped: { type: "integer", example: 1 },

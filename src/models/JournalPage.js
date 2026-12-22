@@ -31,15 +31,17 @@ const DEFAULT_TIMEZONE = "America/New_York";
  * an escape — which the clients render; the server stores them verbatim and
  * never interprets them.
  *
- * Done tasks are captured onto the day's page as they are ticked (see
- * `captureDone`): repeating tasks and goal habits are appended to `habits`
- * as ordinary lines, anything else to `achieved`. `capturedTaskIds` remembers
- * which tasks were already captured that day, so un-ticking and re-ticking
- * does not add a line twice. Captured lines are plain lines afterwards —
- * editing, deleting or un-ticking never touches the link again.
+ * Repeating tasks and goal habits are captured onto the day's page as they are
+ * ticked (`captureDone`): each becomes an ordinary line under `habits`. Other
+ * tasks are not written as they are ticked; once the day is over the nightly
+ * cron adds their summary to `achieved`, below whatever the user wrote
+ * (`addSummary`, see `journalSummaryService`). `capturedTaskIds` remembers
+ * which tasks are already on the page either way, so nothing is added twice.
+ * Added lines are plain lines afterwards — editing, deleting or un-ticking
+ * never touches the link again.
  *
- * Nothing is ever carried from one page to the next, and the cron never
- * touches journal pages. A page left with no content (lines or notes) is
+ * Nothing is ever carried from one page to the next, and the cron only ever
+ * adds to a page. A page left with no content (lines or notes) is
  * deleted rather than stored empty, so "a document exists
  * for this date" means "something was written or done that day".
  */
@@ -215,18 +217,19 @@ class JournalPage extends BaseModel {
   }
 
   /**
-   * Record a task that was just marked done on the page for `date`. A habit
-   * becomes a line under `habits`; anything else a line under `achieved`. A
-   * task already captured that day is ignored. **Never throws** — a journal
+   * Record a habit that was just marked done as a line under `habits` on the
+   * page for `date`. Any other task is ignored — the nightly summary covers it
+   * — and so is one already captured that day. **Never throws** — a journal
    * failure must not fail the task update that triggered it.
-   * @returns {Promise<"habits"|"achieved"|null>} where it went, or null
+   * @returns {Promise<boolean>} whether a line was added
    */
   static async captureDone(date, task, headerName) {
+    if (!this.isHabitTask(task, headerName)) return false;
     try {
       const collection = await this.getCollection();
       const taskId = task._id.toString();
       const text = this.lineFromName(task.name);
-      if (!text) return null;
+      if (!text) return false;
       const now = this.stamp();
 
       // 1. Make sure the page exists (one document per day).
@@ -237,20 +240,64 @@ class JournalPage extends BaseModel {
       );
 
       // 2. Append, unless this task was already captured today.
-      const target = this.isHabitTask(task, headerName) ? "habits" : "achieved";
       const result = await collection.updateOne(
         { date, capturedTaskIds: { $ne: taskId } },
         {
-          $push: { [target]: text },
+          $push: { habits: text },
           $addToSet: { capturedTaskIds: taskId },
           $set: { updatedAt: now },
         },
       );
-      return result.modifiedCount ? target : null;
+      return result.modifiedCount > 0;
     } catch (err) {
       console.error("Journal capture failed:", err.message);
-      return null;
+      return false;
     }
+  }
+
+  /**
+   * Add summary lines to `achieved` on the page for `date`, once per task.
+   * Written only if the list is still the one `merge` was given, so a save
+   * the user makes at the same moment is never overwritten — the merge is
+   * redone on top of it.
+   * @param {string} date
+   * @param {(lines: string[]) => string[]} merge  current lines → new lines
+   * @param {string[]} taskIds  the tasks the summary covers
+   * @returns {Promise<boolean>} whether lines were added
+   */
+  static async addSummary(date, merge, taskIds) {
+    const collection = await this.getCollection();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const stored = await collection.findOne({ date });
+      // Another run got here first
+      const captured = new Set((stored && stored.capturedTaskIds) || []);
+      if (taskIds.every((id) => captured.has(id))) return false;
+
+      const own = (stored && this.present(stored).achieved) || [];
+      const achieved = merge(own);
+      if (achieved.length === own.length) return false;
+
+      const now = this.stamp();
+      if (!stored) {
+        // One document per day; the write below then goes through the guard
+        await collection.updateOne(
+          { date },
+          { $setOnInsert: { date, ...this.blankFields(), createdAt: now, updatedAt: now } },
+          { upsert: true },
+        );
+      }
+      const update = {
+        $set: { achieved, updatedAt: now },
+        $addToSet: { capturedTaskIds: { $each: taskIds } },
+      };
+      if (stored && this.hasLegacy(stored)) {
+        update.$unset = Object.fromEntries(LEGACY_FIELDS.map((f) => [f, ""]));
+      }
+      const before = stored ? (stored.achieved ?? null) : [];
+      const result = await collection.updateOne({ date, achieved: before }, update);
+      if (result.modifiedCount) return true;
+    }
+    throw new Error(`The journal page for ${date} kept changing`);
   }
 
   /**

@@ -285,15 +285,19 @@ describe("Journal capture of done tasks", () => {
     expect((await request(app).get("/journal/2026-12-04")).body.habits).toEqual(["Wake up at 6"]);
   });
 
-  test("a one-time or undated task becomes an Achieved Today line", async () => {
-    const id = await makeTask("Call the bank", { type: "date", value: "2026-12-04" });
-    const undated = await makeTask("Fix tap");
-    await tick(id);
-    await tick(undated);
+  test("a one-time or undated task is not written as it is ticked", async () => {
+    await request(app).put("/journal/2026-12-04").send({ achieved: ["Groceries"] });
+    await tick(await makeTask("Call the bank", { type: "date", value: "2026-12-04" }));
+    await tick(await makeTask("Fix tap"));
     const page = (await request(app).get("/journal/2026-12-04")).body;
-    expect(page.achieved).toEqual(["Call the bank", "Fix tap"]);
+    expect(page.achieved).toEqual(["Groceries"]);
     expect(page.habits).toEqual([]);
-    expect(page.capturedTaskIds).toEqual([id, undated]);
+    expect(page.capturedTaskIds).toEqual([]);
+  });
+
+  test("ticking only one-time tasks creates no page", async () => {
+    await tick(await makeTask("Call the bank"));
+    expect((await request(app).get("/journal/2026-12-04")).body._id).toBeNull();
   });
 
   test("capture goes onto the page for the journalDate sent", async () => {
@@ -318,22 +322,6 @@ describe("Journal capture of done tasks", () => {
     await tick(id, "2026-12-04", false);
     await tick(id);
     expect((await request(app).get("/journal/2026-12-04")).body.habits).toEqual(["Walk"]);
-  });
-
-  test("appends after Achieved Today lines already written", async () => {
-    await request(app).put("/journal/2026-12-04").send({ achieved: ["Groceries"] });
-    const id = await makeTask("Call the bank");
-    await tick(id);
-    const page = (await request(app).get("/journal/2026-12-04")).body;
-    expect(page.achieved).toEqual(["Groceries", "Call the bank"]);
-  });
-
-  test("un-ticking an achievement leaves its line, re-ticking does not add it twice", async () => {
-    const id = await makeTask("Call the bank");
-    await tick(id);
-    await tick(id, "2026-12-04", false);
-    await tick(id);
-    expect((await request(app).get("/journal/2026-12-04")).body.achieved).toEqual(["Call the bank"]);
   });
 
   test("escapes formatting characters in task names", async () => {

@@ -348,19 +348,18 @@ Journal pages — one per day, keyed by `date`, kept apart from tasks. Nothing c
 
 ### Journal capture of done tasks
 
-Ticking a task done (`PUT /tasks/:id { done: true, journalDate }`) writes it into that day's page.
+Ticking a habit done (`PUT /tasks/:id { done: true, journalDate }`) writes it into that day's page; other tasks are left to the nightly summary (`journal-summary.test.js`).
 
 | Test                                                  | What it checks                                                                 |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------ |
 | a repeating task ticked done becomes a habit line     | `day_of_week` task → `habits`, nothing achieved, id in `capturedTaskIds`       |
 | a %s task is a habit too                              | `day_of_month` and `day_of_year` tasks → `habits`                              |
 | a task under One Step At A Time is a habit            | Goal-habit header → `habits` whatever the ECD                                  |
-| a one-time or undated task becomes an Achieved Today line | Dated and undated tasks → `achieved` lines, in tick order; ids in `capturedTaskIds` |
+| a one-time or undated task is not written as it is ticked | `achieved` keeps only what the user wrote; nothing in `capturedTaskIds` |
+| ticking only one-time tasks creates no page           | No page is stored                                                              |
 | capture goes onto the page for the journalDate sent   | The page for `journalDate`, not another day                                    |
 | appends to a page that already has writing            | Existing lines and notes kept; habit appended                                  |
 | un-ticking leaves the line, re-ticking does not add it twice | Line stays after undo; second tick is a no-op                           |
-| appends after Achieved Today lines already written    | Captured line goes after existing `achieved` lines                             |
-| un-ticking an achievement leaves its line, re-ticking does not add it twice | Same dedupe as habits, for `achieved`                          |
 | escapes formatting characters in task names           | `_`, `*`, `~`, `\` in a name are backslash-escaped                            |
 | updates that don't mark a task done capture nothing   | A rename with `journalDate` stores no page                                     |
 | without a journalDate the page for today in JOURNAL_TIMEZONE is used | Fallback date from `JournalPage.todayIn()`                      |
@@ -1095,6 +1094,38 @@ Every rule applied end to end through `GET /insights/stats`, with seeded ranges 
 | a cron run reports how many reports it trimmed          | 103 seeded → `insightReportsPruned: 3`, 100 left                      |
 | retention can never be set below the history ceiling    | `INSIGHT_RETENTION_COUNT=5` is clamped to 100, warns, and trims nothing |
 | a larger window than the ceiling is honoured            | `INSIGHT_RETENTION_COUNT=110` with 112 stored → 2 pruned              |
+
+---
+
+## tests/journal-summary.test.js
+
+The nightly run adding each finished day's summary to Achieved Today. The Gemini SDK is mocked; no test reaches the API.
+
+| Test | What it checks |
+| ---- | -------------- |
+| adds each group as an underlined heading with nested lines, below the user's | Heading `__Name__:` + `\t` lines after existing ones |
+| uses the user's own heading instead of repeating it | Matching ignores markers and case; lines go at the end of that heading |
+| skips lines already there, and the heading when nothing is left | Repeats dropped; a fully repeated group adds no heading |
+| escapes formatting characters | `_` and `*` in names and lines are backslash-escaped |
+| lineKey ignores nesting, markers, case and closing punctuation | The normal form used to spot repeats |
+| finishedDays never includes today, in the user's zone | Three days, newest first, judged in the user's zone |
+| writes the finished day's summary, not its task names or habits | Summary lines only; ids stored in `capturedTaskIds` |
+| adds the very lines Insights shows when they are up to date | A fresh stored write-up is reused with no model call |
+| the user's lines, habits and notes stay exactly as written, on top | Own lines on top, unchanged; habits and notes untouched |
+| leaves out work the user wrote about, rewriting only that group | Covered task dropped; only its group is rewritten |
+| adds nothing when the user covered everything, then or later | Nothing added that night or the next |
+| a summary the user pasted in is not added again, without asking the model | Exact repeats are settled without the model |
+| a second run adds nothing, even after the lines were edited | Edited lines stay as the user left them |
+| a page the user cleared stays cleared | `journaledTaskIds` outlives the deleted page |
+| tasks already on the page as lines from before are not summarised again | Ids captured by the old per-task lines are skipped |
+| today is left alone until it is over | 8 PM local is not the end of the day |
+| a busy model writes nothing; the next night catches up from the archive | `busy`, page untouched, then written from `TaskArchive` |
+| a failure is reported, never thrown | `{ skipped: "error", error }` |
+| a line the user saves at the same moment is kept | The guarded write merges again on top of the new save |
+| a page still in the old shape keeps its lines | Legacy lines folded in and kept |
+| runs before the done tasks are deleted, so their notes are used | The model gets the notes; step 4 deletes afterwards |
+| a failing summary does not stop the rest of the run | `journalSkipped: "error"`, the other steps still run |
+| is skipped and says so: %s | `opted-out` / `test-env` / `no-api-key`, no model call |
 
 ---
 

@@ -818,6 +818,22 @@ async function runCron(now, { skipInsights = false } = {}) {
 
   console.log(`[Cron] Running at ${today.toISOString()}`);
 
+  // The AI parts of a run — the journal summary here, the insight report at the
+  // end — are off for the same reasons.
+  const aiBlockedBy = skipInsights
+    ? "opted-out"
+    : process.env.NODE_ENV === "test"
+      ? "test-env"
+      : !process.env.GEMINI_API_KEY
+        ? "no-api-key"
+        : null;
+
+  // Before anything else, while the done tasks (and their notes) still exist:
+  // put the finished day's summary into its journal page. Never throws.
+  const journal = aiBlockedBy
+    ? { days: [], skipped: aiBlockedBy }
+    : await require("../services/journalSummaryService").writeJournalSummaries();
+
   const { tasksCol, headersCol, callsCol } = await getCollections();
   const headerNames = await getHeaderNameMap(headersCol);
 
@@ -874,6 +890,12 @@ async function runCron(now, { skipInsights = false } = {}) {
     archiveCutoff: archivePruned.cutoff,
     insightReportsPruned,
     onCallPruned,
+    // The days whose summary was added to the journal, and why when a day was
+    // not: `opted-out`, `test-env`, `no-api-key`, `nothing-new`, `busy` (the
+    // model; retried next run) or `error`.
+    journalDaysWritten: journal.days,
+    ...(journal.skipped ? { journalSkipped: journal.skipped } : {}),
+    ...(journal.error ? { journalError: journal.error } : {}),
   };
 
   // Generate the AI insight report. It fires once per UTC day, and every run
@@ -889,17 +911,9 @@ async function runCron(now, { skipInsights = false } = {}) {
   // `no-api-key`, `vacation` (the user is away and none is wanted),
   // `not-due` (today's report already exists), `no-data` (the archive window
   // is empty, so there is nothing to write about) and `error`.
-  const insightBlockedBy = skipInsights
-    ? "opted-out"
-    : process.env.NODE_ENV === "test"
-      ? "test-env"
-      : !process.env.GEMINI_API_KEY
-        ? "no-api-key"
-        : null;
-
-  if (insightBlockedBy) {
+  if (aiBlockedBy) {
     stats.insightGenerated = false;
-    stats.insightSkipped = insightBlockedBy;
+    stats.insightSkipped = aiBlockedBy;
   } else {
     try {
       const {
