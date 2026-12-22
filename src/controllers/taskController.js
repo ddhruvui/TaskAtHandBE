@@ -99,7 +99,7 @@ const updateTask = route(
     });
 
     // journalDate rides along too: the client's local day, naming the journal
-    // page a task ticked done is captured on. Never stored on the task.
+    // page a habit ticked done is captured on. Never stored on the task.
     const journalDate = optionalDateString(req.body.journalDate, "journalDate");
     const before = updates.done === true ? await Task.findById(req.params.id).catch(() => null) : null;
 
@@ -118,8 +118,8 @@ const updateTask = route(
     const updated = await Task.update(req.params.id, updates);
     requireFound(updated, "Task not found");
 
-    // A task that just became done is written into that day's journal page:
-    // a habit under `habits`, anything else under `achieved` ("Achieved Today").
+    // A habit that just became done is written into that day's journal page.
+    // Other tasks reach it as a summary, added by the nightly cron.
     if (before && !before.done && updated.done) {
       const header = await Header.findById(updated.headerId).catch(() => null);
       await JournalPage.captureDone(journalDate || JournalPage.todayIn(), updated, header ? header.name : null);

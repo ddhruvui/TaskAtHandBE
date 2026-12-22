@@ -323,20 +323,41 @@ a project is backfilled, and a header pointing at a deleted project has its
 }
 ```
 
-- **Kept apart from the cron, archive, stats and insights**; nothing written
-  is ever carried from one page to the next.
-- **Done tasks are captured.** When `PUT /tasks/:id` marks a task done, the
+- **Kept apart from the archive, stats and insight reports**; nothing written
+  is ever carried from one page to the next. The nightly cron only ever *adds*
+  to a page (see the summary rule below).
+- **Habits are captured as they are ticked.** When `PUT /tasks/:id` marks a task done, the
   task controller calls `JournalPage.captureDone(date, task, headerName)` with
   the request's `journalDate` (the client's local day; without it, today in
   `JOURNAL_TIMEZONE`, default `America/New_York`). A repeating task
   (`day_of_week`, `day_of_month`, `day_of_year`) or one under "One Step At A
-  Time" is appended to `habits`; anything else is appended to `achieved`
-  ("Achieved Today"). `capturedTaskIds` makes the capture
+  Time" is appended to `habits`; any other task is not written at this point.
+  `capturedTaskIds` makes the capture
   once-per-day (un-tick + re-tick adds nothing), captured lines are plain
   lines afterwards (un-ticking leaves them), the name's marker characters are
   escaped, and the capture never throws — a journal failure never fails the
   task update. `capturedTaskIds` is server-owned; `PUT /journal/:date` never
   touches it.
+- **Everything else arrives as a summary.** At the very start of the nightly
+  cron — before step 0, while the done tasks and their notes still exist —
+  `journalSummaryService` adds the finished day's `DaySummary` to `achieved`
+  ("Achieved Today"): an underlined heading per header/project
+  (`__Task At Hand__:`) with its lines nested under it. **What the user wrote
+  has priority:**
+  - their lines are never changed, removed or reordered; the summary goes below
+    them, or at the end of their own heading of the same name;
+  - tasks their lines already mention are left out — exact repeats (a task name,
+    a pasted summary group) in JS, reworded ones by asking the model — and a
+    group that loses a task that way is rewritten without it;
+  - a task is added once: its id goes into `capturedTaskIds` and into the day's
+    `DaySummary.journaledTaskIds`, so a re-run adds nothing even after the lines
+    were edited or the page cleared;
+  - the write is guarded on the list it read, so a save made at the same moment
+    is merged with, not overwritten.
+
+  Days are the user's (`JOURNAL_TIMEZONE`) and today is never touched. A run
+  looks at the last 3 finished days, so a night the model was busy is caught up
+  on the next one. The step has a 90 s budget and never fails the run.
 - **Legacy pages** (saved before 2026-12-18) may still carry `shortTasks`,
   `longTasks` and an `unsorted` tray of `{ taskId, text }`. `JournalPage.present`
   folds them into `achieved` on every read — short, then long, then unsorted
@@ -752,6 +773,7 @@ done on a day, shown in the Insights **Journal** view. One document per date
   "generatedAt": "ISO 8601 string",
   "model": "gemini-3.7-flash",
   "taskIds": ["the done tasks it covered"],
+  "journaledTaskIds": ["tasks the nightly run has already dealt with in the journal"],
   "groups": [
     { "name": "Task At Hand", "lines": ["Web: dates are easier to read, ..."] },
     { "name": "I-140", "lines": ["Contacted both Olena and BAL about premium processing."] }
@@ -767,9 +789,10 @@ are left out. Grouping, the order, the per-group line budget (1–3) and the
 keep-the-task-names fallback are exact JS; the model only writes the lines —
 a "lite" Gemini model (`DAY_SUMMARY_MODEL`, default `gemini-3.5-flash-lite`)
 with a fallback chain down to the coach's `GEMINI_MODEL` when one is busy.
-`taskIds` lets a read report `stale` when the day's set has changed. Nothing
-here touches `JournalPages`, the cron never writes it, and `POST /restart`
-leaves it alone.
+`taskIds` lets a read report `stale` when the day's set has changed. Making or
+refreshing a write-up never touches `JournalPages`; the nightly cron adds it
+there once the day is over (writing or refreshing it first if needed — see
+JournalPage). `POST /restart` leaves it alone.
 
 ---
 
@@ -871,6 +894,15 @@ deployment sat for a month with an empty `TaskArchive`, no `InsightStats`
 snapshot and no insight reports.
 
 ### Step-by-step Execution Order
+
+#### Before step 0 — Add the finished day's summary to the journal
+
+`journalSummaryService.writeJournalSummaries()` puts the summary of each of the
+last 3 finished days (real clock, `JOURNAL_TIMEZONE`) into that day's journal
+page, under Achieved Today, below the user's own lines. The rules are under
+**JournalPage** above. Reported as `journalDaysWritten` (dates), with
+`journalSkipped` when a day was not written: `opted-out` (`skipInsights`),
+`test-env`, `no-api-key`, `nothing-new`, `busy` or `error` (+ `journalError`).
 
 #### Step 0 — Archive yesterday's recurring-task outcomes _(runs before any reset)_
 

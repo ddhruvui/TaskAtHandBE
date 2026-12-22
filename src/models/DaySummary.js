@@ -9,8 +9,10 @@ const BaseModel = require("./BaseModel");
  * `taskIds` are the done tasks the write-up covered, so a read can tell when
  * more were ticked since (`stale`). Lines are plain text.
  *
- * Kept apart from `JournalPages` on purpose: this is a read-only report in
- * Insights, and it never writes to (or reads from) the user's journal page.
+ * Kept apart from `JournalPages` on purpose: refreshing the report in Insights
+ * never changes the user's journal page. The nightly cron adds it to that page
+ * once the day is over (`journalSummaryService`), and remembers the tasks it
+ * has dealt with in `journaledTaskIds`.
  */
 class DaySummary extends BaseModel {
   static collectionName = "DaySummaries";
@@ -51,6 +53,19 @@ class DaySummary extends BaseModel {
       { date },
       { $set: { ...fields, date, generatedAt: this.stamp() } },
       { upsert: true, returnDocument: "after" },
+    );
+  }
+
+  /**
+   * Remember that these tasks' summary was handed to the journal. Kept here as
+   * well as on the page, because a page the user clears is deleted — and the
+   * summary must not come back.
+   */
+  static async markJournaled(date, taskIds) {
+    const collection = await this.getCollection();
+    await collection.updateOne(
+      { date },
+      { $addToSet: { journaledTaskIds: { $each: taskIds } } },
     );
   }
 }

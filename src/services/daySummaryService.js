@@ -15,8 +15,9 @@ const { insightModel } = require("./insightsService");
  *     I-140
  *       Contacted both Olena and BAL about premium processing.
  *
- * Read-only: it reads done tasks and stores its own write-up in
- * `DaySummaries`; it never touches the user's journal page.
+ * It reads done tasks and stores its own write-up in `DaySummaries`; nothing
+ * here touches the user's journal page. Once the day is over the nightly cron
+ * adds the write-up to that page — see `journalSummaryService`.
  *
  * Which tasks: one-time tasks whose `doneAt` falls on the day in the user's
  * time zone — the live task while it exists (it has the notes), then its
@@ -406,30 +407,37 @@ async function askOnce(client, request, timeoutMs) {
 }
 
 /**
- * Ask Gemini for the sentences. Requires `GEMINI_API_KEY`. Retried here, not
+ * Ask Gemini for JSON. Requires `GEMINI_API_KEY`. Retried here, not
  * by the SDK: `@google/genai`'s own retry dies re-sending after a 503.
+ * @param {Object} question  { system, schema, input }
+ * @param {Object} [options]
+ * @param {number} [options.deadline]  epoch ms after which to stop trying
+ * @returns {Promise<{answer: Object, model: string}>}
  * @throws {ModelBusyError} when every attempt failed for a transient reason
  */
-async function askModel(groups) {
+async function askGemini({ system, schema, input }, { deadline = Infinity } = {}) {
   const { GoogleGenAI } = require("@google/genai");
   const client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
   const base = {
-    system_instruction: SYSTEM_PROMPT,
+    system_instruction: system,
     response_format: {
       type: "text",
       mime_type: "application/json",
-      schema: SUMMARY_SCHEMA,
+      schema,
     },
-    input: JSON.stringify(modelInput(groups)),
+    input: JSON.stringify(input),
   };
 
   let lastError;
   for (let i = 0; i < retry.attempts.length; i++) {
     const pause = i > 0 ? retry.delaysMs[i - 1] || 0 : 0;
     if (pause) await new Promise((resolve) => setTimeout(resolve, pause));
+    const timeLeft = deadline - Date.now();
+    if (timeLeft <= 0) break;
     const model = attemptModel(retry.attempts[i]);
+    const timeoutMs = Math.min(retry.attempts[i].timeoutMs, timeLeft);
     try {
-      return await askOnce(client, { ...base, model }, retry.attempts[i].timeoutMs);
+      return await askOnce(client, { ...base, model }, timeoutMs);
     } catch (error) {
       // A bad key is fatal; anything else (busy, slow, unknown model) moves on
       if (isClientError(error) && error.status !== 404) throw error;
@@ -442,6 +450,14 @@ async function askModel(groups) {
     }
   }
   throw new ModelBusyError(lastError);
+}
+
+/** Ask for the summary sentences of these groups. See `askGemini`. */
+function askModel(groups, options) {
+  return askGemini(
+    { system: SYSTEM_PROMPT, schema: SUMMARY_SCHEMA, input: modelInput(groups) },
+    options,
+  );
 }
 
 // ─── The view ────────────────────────────────────────────────────────────────
@@ -494,14 +510,15 @@ async function getDaySummary(date, timeZone) {
  * @returns {Promise<Object|null|{busy: true}>} the view with the fresh
  *   summary; null when nothing was done that day; `{ busy: true }` when the
  *   model could not be reached (nothing stored)
+ * @param {Object} [options]  passed to `askGemini` (`deadline`)
  */
-async function generateDaySummary(date, timeZone) {
+async function generateDaySummary(date, timeZone, options) {
   const groups = groupTasks(await doneTasksOn(date, timeZone));
   if (!groups.length) return null;
 
   let result;
   try {
-    result = await askModel(groups);
+    result = await askModel(groups, options);
   } catch (error) {
     if (error instanceof ModelBusyError) return { busy: true };
     throw error;
@@ -515,7 +532,7 @@ async function generateDaySummary(date, timeZone) {
   const missing = groups.filter((_, id) => !answeredIds(result.answer).has(id));
   if (missing.length && missing.length < groups.length) {
     try {
-      const again = await askModel(missing);
+      const again = await askModel(missing, options);
       const redone = summaryGroups(missing, again.answer);
       const byName = new Map(
         redone
@@ -552,6 +569,7 @@ module.exports = {
   isTimeZone,
   defaultTimeZone,
   askModel,
+  askGemini,
   daySummaryModel,
   DEFAULT_DAY_SUMMARY_MODEL,
   ModelBusyError,
