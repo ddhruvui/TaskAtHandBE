@@ -762,7 +762,7 @@ reports stored before the feature, so clients must tolerate its absence).
 
 ### DaySummary (Insights Journal — one AI write-up per day)
 
-The `DaySummaries` collection holds the plain-language write-up of what got
+The `DaySummaries` collection holds the plain-language, past-tense write-up of what got
 done on a day, shown in the Insights **Journal** view. One document per date
 (unique index on `date`), replaced on every regenerate:
 
@@ -775,7 +775,7 @@ done on a day, shown in the Insights **Journal** view. One document per date
   "taskIds": ["the done tasks it covered"],
   "journaledTaskIds": ["tasks the nightly run has already dealt with in the journal"],
   "groups": [
-    { "name": "Task At Hand", "lines": ["Web: dates are easier to read, ..."] },
+    { "name": "Task At Hand", "lines": ["Web: made dates easier to read, ..."] },
     { "name": "I-140", "lines": ["Contacted both Olena and BAL about premium processing."] }
   ]
 }

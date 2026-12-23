@@ -2332,8 +2332,8 @@ interface DaySummaryView {
 
 Writes (or rewrites) the day's summary with Gemini and stores it in
 `DaySummaries`, one document per date. Per group the model writes a few short
-plain-language lines (about 25 words at most; the line budget, 1–3, is set in
-JS from the group's size) from each task's name and notes, merging similar
+plain-language lines, always in the past tense (about 25 words at most; the
+line budget, 1–3, is set in JS from the group's size) from each task's name and notes, merging similar
 tasks ("Reached out to Olena and BAL about premium processing"). Groups the
 model leaves out are asked for once more on their own; only a group still
 missing after that keeps its task names as its lines.
