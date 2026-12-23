@@ -11,7 +11,7 @@ const { insightModel } = require("./insightsService");
  * under a header named after it) each task was done under:
  *
  *     Task At Hand
- *       Web: dates are easier to read, and any task can be duplicated.
+ *       Web: made dates easier to read and added a way to duplicate any task.
  *     I-140
  *       Contacted both Olena and BAL about premium processing.
  *
@@ -55,10 +55,11 @@ Be concise above all:
 
 How to word them:
 - Plain, everyday language that a friend with no technical or professional background would understand.
-- Say what is better now or what was achieved, never how it was done. Leave out the mechanics (buttons disabled, fields escaped, code restructured).
+- Past tense, always: the day is being looked back on. Start each line (after its label, if it has one) with a past-tense verb for what the owner did: "Fixed", "Added", "Made", "Contacted", "Paid". Task names are often written as orders ("Add ability to export"); turn them into what was done ("Added a way to export"). Never describe how things are now ("dates are easier to read", "orders now open correctly"); write what was done about it ("Made dates easier to read", "Fixed orders so they opened correctly").
+- Say what was achieved, never how it was done. Leave out the mechanics (buttons disabled, fields escaped, code restructured).
 - Drop ticket numbers, file and function names, and technical terms.
 - A code name for an app or a part of it (like "Strider" in the example) means nothing to the reader, so never write it. Work out from the tasks and notes what it is and call it that: "the phone app", "the website". Notes that compare it with "web" are telling you it is the other app.
-- Write the way the owner would jot it down: an outcome ("Order downloads now open correctly in a spreadsheet") or an action without the pronoun ("Contacted both Priya and the law firm").
+- Write the way the owner would jot it down, without the pronoun: "Contacted both Priya and the law firm", not "I contacted" or "Priya was contacted".
 - One sentence per line.
 - Only when one group covers clearly different areas (say a website and a phone app), start each line with a short plain label and a colon: "Web: ...", "Phone app: ...". No two lines of a group start with the same label or the same name. A group about a single thing gets no label, and the group's own name is never a label.
 
@@ -73,7 +74,7 @@ Example input:
 {"groups":[{"id":0,"name":"Fit Log","maxLines":2,"tasks":[{"name":"Show weekly totals as a chart"},{"name":"Add ability to export workouts to PDF"},{"name":"Strider: add rest timer","notes":"Web has a rest timer between sets. Strider has none."},{"name":"Strider: fix crash on rotate","notes":"Strider reloads the activity when the phone rotates and loses the workout in progress."},{"name":"Strider: use ConfirmSheet for delete workout"}]},{"id":1,"name":"Bookshop site","maxLines":2,"tasks":[{"name":"SHOP-12: Order export CSV breaks titles that contain a comma"},{"name":"SHOP-15: Order export shows 4.800000000000001 in the Total column"},{"name":"CART-7: Double-clicking Pay places the order twice","notes":"Disable the button while the request is in flight"}]},{"id":2,"name":"Visa","maxLines":1,"tasks":[{"name":"Reach out for premium processing to Priya"},{"name":"Reach out for premium processing to the law firm"}]}]}
 
 Example output:
-{"groups":[{"id":0,"lines":["Web: weekly totals show as a chart and workouts save as PDF.","Phone app: a rest timer between sets, and rotating no longer loses a workout, plus a smaller fix."]},{"id":1,"lines":["Order downloads open cleanly in a spreadsheet, and paying can no longer place an order twice."]},{"id":2,"lines":["Reached out to Priya and the law firm about premium processing."]}]}`;
+{"groups":[{"id":0,"lines":["Web: added a weekly totals chart and a way to save workouts as PDF.","Phone app: added a rest timer between sets and stopped rotating from losing a workout, plus a smaller fix."]},{"id":1,"lines":["Fixed order downloads so they opened cleanly in a spreadsheet, and stopped paying from placing an order twice."]},{"id":2,"lines":["Reached out to Priya and the law firm about premium processing."]}]}`;
 
 const SUMMARY_SCHEMA = {
   type: "object",
@@ -89,7 +90,7 @@ const SUMMARY_SCHEMA = {
             type: "array",
             items: { type: "string" },
             description:
-              "The fewest plain-language sentences that cover the group's done tasks",
+              "The fewest plain-language, past-tense sentences that cover the group's done tasks",
           },
         },
         required: ["id", "lines"],
