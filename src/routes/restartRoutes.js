@@ -13,7 +13,7 @@ const {
  *     summary: The latest restart, or null if there has never been one
  *     description: >
  *       Drives the Today view's "Restarted from …" line. Answers 200 with
- *       `null` when the history has never been wiped.
+ *       `null` when there has never been one.
  *     responses:
  *       200:
  *         description: The most recent restart, or null
@@ -23,12 +23,12 @@ const {
  *               $ref: '#/components/schemas/Restart'
  *   post:
  *     tags: [Restart]
- *     summary: Wipe the history and start fresh
+ *     summary: Begin every current streak again from today
  *     description: >
- *       Deletes every document in TaskArchive, ArchiveSummary, Insights and
- *       InsightStats, then records today (in `JOURNAL_TIMEZONE`) as the restart
- *       date. Tasks, headers, goals, projects, calls, vacations and the journal
- *       are untouched. **Irreversible** — the body must be `{ "confirm": true }`.
+ *       Records today (in `JOURNAL_TIMEZONE`) as the day current streaks count
+ *       from. Nothing is deleted: history, totals, beads, best streaks, counts,
+ *       reports and the journal all stay. It can't be undone, so the body must
+ *       be `{ "confirm": true }`.
  *     requestBody:
  *       required: true
  *       content:
@@ -42,7 +42,7 @@ const {
  *                 example: true
  *     responses:
  *       201:
- *         description: History wiped; the stored restart record
+ *         description: The stored restart; nothing is deleted
  *         content:
  *           application/json:
  *             schema:

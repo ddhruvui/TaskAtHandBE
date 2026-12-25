@@ -240,6 +240,8 @@ A page saved before Achieved Today replaced the Short tasks / Long tasks lists
 — short, long, then unsorted — and never shows the old fields; its next `PUT`
 rewrites it in this shape.
 
+> **End of the day:** `worked` is one line on what made the day work (`""` clears it). `tomorrow` is `{ name, when }`, the first task for the next day, or `null`. Both go through `PUT /journal/:date`.
+
 ---
 
 ### Vacation
@@ -284,6 +286,8 @@ alive — vacation removes the penalty, never the credit.
 day before it started (`vacation.frozenAt`), so numbers do not visibly decay
 over a holiday. Work done mid-trip is archived as usual and surfaces the day
 the user is back.
+
+> **Packing:** `packLists` are the Event ids to bring, and `packedAt` is when their tasks were added to the todo. `POST` and `PUT` take `packLists`; `PUT` also takes `packed` (boolean).
 
 ---
 
@@ -330,6 +334,8 @@ its streak across an untouched Tuesday. Changing a started step's `days`
 rewrites its task's ECD client-side in the same action. A single missed day can
 be covered before the next scheduled day with
 [`POST /tasks/:id/makeup`](#post-tasksidmakeup), which keeps the streak.
+
+> **Also on a goal:** a step may carry `cue` (what the habit comes right after, up to 120 characters) and `smaller` (`[{ day: "Wed", text: "10 minutes is enough" }]`, one per weekday); both are left out when blank. `checkins` holds one `{ month: "YYYY-MM", answer: "not_yet" | "a_little" | "yes" }` per month; `PUT /goals/:id { checkin: { month, answer } }` sets that month's.
 
 ---
 
@@ -380,6 +386,8 @@ todo task (or its header) instead unlinks the project task: the client clears
 `todoTaskId` **and** `date`, leaving it undone. Deleting a project never
 touches created headers or tasks.
 
+> **`finishedAt`** is when the project was put on the shelf, or `null`. `PUT /projects/:id { finished: true }` sets it and `false` clears it.
+
 ---
 
 ### Restart
@@ -387,25 +395,96 @@ touches created headers or tasks.
 ```typescript
 interface Restart {
   _id: string; // MongoDB ObjectId
-  date: string; // "YYYY-MM-DD" — the local day (JOURNAL_TIMEZONE) the fresh start counts from
-  restartedAt: string; // ISO 8601 timestamp of the wipe
-  cleared: {
-    taskArchive: number; // documents deleted from each collection
-    archiveSummary: number;
-    insights: number;
-    insightStats: number;
-  };
+  date: string; // "YYYY-MM-DD" — the local day (JOURNAL_TIMEZONE) streaks count from
+  restartedAt: string; // ISO 8601 timestamp
+  cleared?: object; // only on old restarts, which erased history (see below)
 }
 ```
 
-One fresh start. `POST /restart` empties the four collections that measure the
-past — `TaskArchive`, `ArchiveSummary`, `Insights` and `InsightStats` — and
-stores one of these in `Restarts`. **It resets the scorecard, not the plan**:
-tasks, headers, goals, projects, life events, calls, vacations, on-call shifts
-and journal pages are untouched. Streaks, completion rates and the monthly
-history start over from zero; the nightly snapshot and AI report rebuild
-from the new archive as the cron runs. The log is never pruned, so earlier
-restarts stay on record; clients read the latest.
+One fresh start. `POST /restart` stores one of these and **deletes nothing**:
+each habit's *current* streak counts from that day on, and a miss from before it
+can no longer be made up. The archive, monthly totals, beads, best streaks,
+saved counts, reports and Journal all stay. Until December 2026 a restart
+emptied `TaskArchive`, `ArchiveSummary`, `Insights` and `InsightStats`; those
+documents carry `cleared` (how much was deleted per collection), and the days
+they erased are read back from the Journal for beads and all-time totals. The
+log is never pruned; clients read the latest.
+
+---
+
+### Count
+
+```typescript
+interface Count {
+  _id: string;
+  date: string; // "YYYY-MM-DD"
+  habitName: string; // "" for none
+  count: number; // whole number above zero
+  minutes: number | null; // 10: a ten-minute average. null: the day's total
+  source: "app" | "journal"; // "journal": imported from a Journal line
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+A number the user counted. **A day's total (`minutes: null`) and a ten-minute
+average (`minutes: 10`) are different things and never mix**: only counts of the
+same length are averaged. A day without a count has no document: it is
+unknown, not zero. Nothing but `DELETE /counts/:id` removes one: not
+`POST /restart`, not the cron.
+
+---
+
+### Photo
+
+```typescript
+interface Photo {
+  _id: string;
+  url: string; // ImageKit address; clients load it directly
+  fileId: string; // ImageKit's id, used to delete the file
+  caption: string;
+  goalId: string | null; // null again when the goal is deleted
+  width: number | null;
+  height: number | null;
+  priority: number; // contiguous 0..n-1
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+A Dream Board picture. The file never passes through this server.
+
+---
+
+### Dream
+
+```typescript
+interface Dream {
+  _id: string;
+  name: string;
+  priority: number; // contiguous 0..n-1
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+Something to try one day. "Make it a project" is the client's: it creates the
+project, then deletes the dream.
+
+---
+
+### Reminders
+
+```typescript
+interface Reminders {
+  morning: { on: boolean; time: string }; // "HH:MM", local; default 08:30
+  afternoon: { on: boolean; time: string }; // default 16:00
+  evening: { on: boolean; time: string }; // default 20:00
+}
+```
+
+When the phone reminds. Stored once, so a time changed on the web reaches the
+phone; the backend sends nothing itself.
 
 ---
 
@@ -1506,7 +1585,7 @@ Creates a new goal.
 | Field   | Required | Type       | Notes                                                                             |
 | ------- | -------- | ---------- | --------------------------------------------------------------------------------- |
 | `name`  | Yes      | string     | Non-empty; trimmed                                                                 |
-| `steps` | No       | GoalStep[] | Defaults to `[]`. Each step needs a non-empty `name` (trimmed); `status` optional (`pending`/`under_progress`, defaults to `pending`; legacy `active`/`achieved` normalized to `under_progress`); `days` optional (non-empty array of `"Sun".."Sat"`, deduped and sorted into week order, defaults to all seven) |
+| `steps` | No       | GoalStep[] | Defaults to `[]`. Each step needs a non-empty `name` (trimmed), and two steps of one goal can't share a name (ignoring case → 400; twins already stored are tolerated); `status` optional (`pending`/`under_progress`, defaults to `pending`; legacy `active`/`achieved` normalized to `under_progress`); `days` optional (non-empty array of `"Sun".."Sat"`, deduped and sorted into week order, defaults to all seven) |
 
 **Response `201`:** the created goal.
 
@@ -2167,6 +2246,8 @@ see the [Vacation](#vacation) data model for the full table:
   started, so a streak or a rate does not visibly decay over a holiday. Work
   done mid-trip is archived as usual and appears once the user is home.
 
+> **Beads and best streaks.** Each habit also carries `beads` (days ever kept: done on the day, or made up the next) and `bestStreak` (kept in `HabitRecords`, never lowered). `habitTotals` lists `{ taskName, beads, bestStreak }` for every habit **and** goal step, so a paused or new one still shows its beads. `restartedOn` is the day current streaks count from, or `null`: only `currentStreak` and `makeUp` ignore earlier days. `recentResults` holds the last 28 due days.
+
 ---
 
 ### `GET /insights/stats/latest`
@@ -2200,6 +2281,31 @@ as of the last cron run, refreshed nightly alongside the AI report.
 ```
 
 ---
+
+### `GET /insights/alltime`
+
+Everything that never goes back to zero. It adds the monthly summaries, the
+archive not yet folded into them, and the Journal's habit lines for days whose
+archive an old restart erased. The three never overlap, so nothing counts twice.
+
+**Response `200`:**
+
+```json
+{
+  "months": [
+    { "month": "2026-12", "habitDays": 28, "tasksFinished": 9, "onTime": 6, "late": 2, "callsMade": 1 }
+  ],
+  "reasons": [{ "reason": "No time", "count": 4 }],
+  "mostMoved": [
+    { "taskId": "…", "taskName": "File taxes", "headerId": "…", "times": 3, "reason": "No time" }
+  ],
+  "repeating": [{ "taskName": "Water plants", "scheduled": 8, "completed": 6 }],
+  "calls": [{ "callName": "Grandma", "scheduled": 4, "completed": 3 }]
+}
+```
+
+`months` is newest first. `mostMoved` lists only tasks that are still open and
+were put off more than once.
 
 ### `GET /insights/latest`
 
@@ -2376,29 +2482,24 @@ Base path: `/restart`
 
 ### `GET /restart`
 
-The latest restart — drives the clients' Today view line "Restarted from
-**Dec 11, 2026**".
+The latest restart, which drives Today's line "Restarted from **Dec 11, 2026**".
 
-**Response `200`:** A [`Restart`](#restart) object, or `null` when the history
-has never been wiped (a 200, not a 404 — "never restarted" is an ordinary
-state).
+**Response `200`:** A [`Restart`](#restart) object, or `null` when there has
+never been one (a 200, not a 404).
 
 ```json
 {
   "_id": "6759a1f0c2e4b8a1d2f3e4a5",
-  "date": "2026-12-11",
-  "restartedAt": "2026-12-11T14:02:31.512Z",
-  "cleared": { "taskArchive": 412, "archiveSummary": 3, "insights": 40, "insightStats": 1 }
+  "date": "2026-12-24",
+  "restartedAt": "2026-12-24T14:02:31.512Z"
 }
 ```
 
 ### `POST /restart`
 
-Wipes the history and starts fresh: deletes **every** document in
-`TaskArchive`, `ArchiveSummary`, `Insights` and `InsightStats`, then records
-today (in `JOURNAL_TIMEZONE`, default America/New_York) as the restart date.
-**Irreversible** — per-day events, monthly roll-ups and stored AI reports are
-gone for good.
+Starts every current streak again from today (in `JOURNAL_TIMEZONE`, default
+America/New_York). **Deletes nothing.** It can't be undone, so it must be
+confirmed.
 
 **Request Body (required):**
 
@@ -2406,14 +2507,68 @@ gone for good.
 { "confirm": true }
 ```
 
-**Response `201`:** The stored [`Restart`](#restart), with `cleared` counting
-what was deleted from each collection.
+**Response `201`:** The stored [`Restart`](#restart).
 
-**Error `400`** — `confirm` is not exactly `true` (nothing is deleted):
+**Error `400`** — `confirm` is not exactly `true` (nothing is stored):
 
 ```json
-{ "error": "Restart wipes all history — send { confirm: true } to proceed" }
+{ "error": "Restart begins every current streak again — send { confirm: true } to proceed" }
 ```
+
+---
+
+## Counts API
+
+Base path: `/counts`. See [`Count`](#count).
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /counts` | Every count, oldest day first |
+| `GET /counts/summary?minutes=10&habitName=Dhun` | `{ minutes, counted, average, lowest, highest }` over counts of that length (default 10; `habitName` ignores case, omit for all). `counted: 0` with `null`s when there are none |
+| `POST /counts` | `{ date, count, minutes?, habitName? }` → 201. `minutes` defaults to `10`; **send `null` for a day's total**. A future `date` → 400 (today is judged at UTC+14) |
+| `PUT /counts/:id` | Any of the same fields |
+| `DELETE /counts/:id` | `{ "deleted": id }` |
+
+A `count` or `minutes` that is not a whole number above zero is a `400`.
+
+---
+
+## Photos API
+
+Base path: `/photos`. See [`Photo`](#photo).
+
+A picture is uploaded in three steps, the middle one without this server:
+`GET /photos/upload-auth`, then the client posts the file to
+`https://upload.imagekit.io/api/v1/files/upload` with that signature, then
+`POST /photos` with ImageKit's answer.
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /photos` | The board, in order |
+| `GET /photos/upload-auth` | `{ token, expire, signature, publicKey, urlEndpoint, folder }`, good for ten minutes and one upload. Never contains the private key. `503` when ImageKit isn't configured |
+| `POST /photos` | `{ url, fileId, caption?, goalId?, width?, height? }` → 201. `400` unless `url` is in this environment's ImageKit folder |
+| `PUT /photos/:id` | `{ caption?, goalId?, priority? }` |
+| `DELETE /photos/:id` | `{ "deleted": id, "fileDeleted": boolean }`. `fileDeleted` is `false` when ImageKit couldn't be reached or the file isn't this environment's; the picture is off the board either way |
+
+Files live in `/TaskAtHand` (`IMAGEKIT_FOLDER`), or `/TaskAtHand-test` with `USE_TEST_DB=true`, so
+test data can never delete a real picture.
+
+---
+
+## Dreams API
+
+Base path: `/dreams`. See [`Dream`](#dream). `GET /dreams` (in order),
+`POST /dreams { name }` → 201 (added last), `PUT /dreams/:id { name?, priority? }`,
+`DELETE /dreams/:id` → `{ "deleted": id }`.
+
+---
+
+## Reminders API
+
+`GET /reminders` returns all three [`Reminders`](#reminders), defaults filled in.
+`PUT /reminders` changes only what it names, for example
+`{ "evening": { "on": false } }`, and returns all three. A time that isn't
+`HH:MM` is a `400`.
 
 ---
 
@@ -2438,6 +2593,10 @@ Valid day abbreviations: `Mon`, `Tue`, `Wed`, `Thu`, `Fri`, `Sat`, `Sun`
 | Test (`USE_TEST_DB=true`) | `Headers-Test` | `Tasks-Test` | `Events-Test` | `Affirmations-Test` | `Goals-Test` | `Projects-Test` | `Calls-Test` | `TaskArchive-Test` | `Insights-Test` | `Restarts-Test` |
 
 The Insights Journal write-ups live in `DaySummaries` (`DaySummaries-Test`).
+
+Counts, pictures, dreams, reminder times and best streaks live in `Counts`,
+`Photos`, `Dreams`, `ReminderSettings` and `HabitRecords` (each with its `-Test`
+twin).
 
 ---
 

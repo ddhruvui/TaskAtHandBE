@@ -257,24 +257,155 @@ Vacations CRUD and the re-date flow — booked time off, where a missed day is n
 
 ## tests/restart.test.js
 
-The fresh-start wipe. `POST /restart` empties the four history collections (`TaskArchive`, `ArchiveSummary`, `Insights`, `InsightStats`) and logs the day; `GET /restart` returns the latest for the clients' Today view.
+A fresh start. `POST /restart` records the day current streaks count from and deletes nothing; `GET /restart` returns the latest for Today.
 
 ### GET /restart
 
-| Test                                                  | What it checks                                                                |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
-| returns null when there has never been a restart      | 200 with a `null` body, not a 404                                              |
-| returns the most recent restart                       | Newest `restartedAt` wins regardless of insertion order                        |
+| Test | What it checks |
+| --- | --- |
+| returns null when there has never been a restart | 200 with a `null` body, not a 404 |
+| returns the most recent restart | Newest `restartedAt` wins regardless of insertion order |
 
 ### POST /restart
 
-| Test                                                  | What it checks                                                                |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
-| refuses without confirm: true and wipes nothing       | No body, `{}`, `"yes"`, `false` → 400; all four collections and the log untouched |
-| empties the four history collections and reports the counts | 201; `cleared` counts per collection; every collection is empty after     |
-| records today in JOURNAL_TIMEZONE as the restart date | `date` equals `JournalPage.todayIn()`; `restartedAt` is ISO; `GET` returns it  |
-| leaves headers and tasks alone                        | The plan survives the wipe                                                     |
-| keeps earlier restarts in the log                     | Two restarts → two `Restarts` documents                                        |
+| Test | What it checks |
+| --- | --- |
+| refuses without confirm: true and records nothing | No body, `{}`, `"yes"`, `false` → 400; the log untouched |
+| deletes nothing: history, counts, bests and journal are untouched | Every document in those collections is still there |
+| records today in JOURNAL_TIMEZONE as the restart date | `date` equals `JournalPage.todayIn()`; `GET` returns it |
+| leaves headers and tasks alone | The plan survives |
+| keeps earlier restarts in the log | Two restarts → two documents |
+
+---
+
+## tests/progress.test.js
+
+What never goes back to zero: counts, beads, best streaks and all-time totals, and what a fresh start does and does not change.
+
+### Saved counts
+
+| Test | What it checks |
+| --- | --- |
+| saves a count, ten minutes by default | `minutes: 10` unless told otherwise |
+| keeps several counts for one day, oldest day first | Order of `GET /counts` |
+| averages only the counts that exist, of one length and habit | Totals (`minutes: null`) and other habits stay out |
+| a summary of nothing is nulls, not zeros | `counted: 0`, `average: null` |
+| corrects and deletes a count | `PUT` and `DELETE` |
+| a restart and a cron run leave every count alone | The same documents before and after |
+
+### Counts written in the Journal
+
+| Test | What it checks |
+| --- | --- |
+| reads the detail beside a habit's name | "Dhun - 785" → "785" |
+| numbersIn keeps whole numbers only | What counts as a number in a line |
+| imports each day once, and only when asked to | Dry run by default; skips a day that already has a count |
+
+### Fresh start
+
+| Test | What it checks |
+| --- | --- |
+| only the current streak ignores earlier days | Longest streak, rate and misses still see them |
+| a miss from before it can no longer be made up | No open make-up across a fresh start |
+| beads and the best streak survive it | Unchanged after `POST /restart` |
+| the best streak outlives the window it happened in | `HabitRecords` keeps it |
+
+### Days erased by restarts that used to delete history
+
+| Test | What it checks |
+| --- | --- |
+| daysKept and longestDayRun | The Journal line arithmetic |
+| beads count the Journal's days before the last erasing restart only | Nothing is counted twice |
+| a goal step with no recent day still reports its beads | `habitTotals` covers paused steps |
+
+### GET /insights/alltime
+
+| Test | What it checks |
+| --- | --- |
+| is empty, not an error, before anything has happened | Empty lists |
+| adds folded months, raw events and erased Journal days | The three sources together |
+| most moved lists open tasks put off more than once | Done and once-moved tasks are left out |
+
+---
+
+## tests/dreamboard.test.js
+
+Dream Board pictures (ImageKit is mocked; no network), dreams to try and reminder times.
+
+### Signing uploads
+
+| Test | What it checks |
+| --- | --- |
+| signs for ten minutes and never sends the private key | Signature matches ImageKit's formula; the answer has no private key |
+| answers 503 when ImageKit isn't set up | Missing keys → a clear message, not a crash |
+
+### Pictures
+
+| Test | What it checks |
+| --- | --- |
+| adds pictures in order | Contiguous priorities; urls outside our folder → 400 |
+| changes caption, goal and place | `PUT` changes only what it is sent |
+| deleting one closes the gap and deletes its file | Priorities stay contiguous; ImageKit is asked once |
+| comes off the board even when ImageKit is unreachable | 200 with `fileDeleted: false` |
+| a copy of the real board can't delete the real files | A url in the other environment's folder is left alone |
+| deleting a goal keeps its pictures | `goalId` becomes `null` |
+
+### Dreams
+
+| Test | What it checks |
+| --- | --- |
+| adds, renames, moves and deletes | The dream lifecycle and ordering |
+| validates | Blank name → 400 |
+
+### Reminders
+
+| Test | What it checks |
+| --- | --- |
+| starts with the defaults and changes only what is sent | 08:30, 16:00, 20:00; a partial `PUT`; bad times → 400 |
+
+---
+
+## tests/evening-and-shelf.test.js
+
+Step cues and smaller days, the monthly goal check-in, finished projects, packing lists, and the evening part of a Journal page.
+
+### Goal steps: cue and smaller days
+
+| Test | What it checks |
+| --- | --- |
+| keeps what the habit follows, and a lighter version per weekday | `cue` and `smaller`, one entry per day in week order |
+| stores neither when they are blank | No empty fields on the step |
+
+### Goal check-in
+
+| Test | What it checks |
+| --- | --- |
+| keeps one answer a month, the latest | A second answer replaces the first |
+
+### Finished projects
+
+| Test | What it checks |
+| --- | --- |
+| go on the shelf and can come back | `finished` sets and clears `finishedAt` |
+
+### Packing lists on a trip
+
+| Test | What it checks |
+| --- | --- |
+| are kept with the trip and marked once added | `packLists` and `packedAt` |
+
+### The evening part of a Journal page
+
+| Test | What it checks |
+| --- | --- |
+| saves what worked and tomorrow's first task | `worked` and `tomorrow` on the page |
+| a page holding only the evening part is not empty, and clears | It is stored, then removed once blank |
+
+### Monthly summaries keep why things were postponed
+
+| Test | What it checks |
+| --- | --- |
+| counts each stated reason once the events are folded | Reasons survive the monthly fold |
 
 ---
 

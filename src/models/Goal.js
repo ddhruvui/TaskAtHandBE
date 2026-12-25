@@ -72,8 +72,10 @@ class Goal extends OrderedModel {
    * Steps are replaced wholesale (add/rename/reorder/remove/status changes).
    * When priority changes all affected goals are shifted to keep contiguous
    * order, same as headers and projects.
+   * `checkin` is the monthly answer to "is the goal itself closer?" — one per
+   * month, a later answer replacing the earlier one.
    * @param {string} id
-   * @param {Object} data  { name?, steps?, priority? }
+   * @param {Object} data  { name?, steps?, priority?, checkin?: { month, answer } }
    * @returns {Promise<Object|null>} Updated goal or null if not found
    */
   static async update(id, data) {
@@ -86,6 +88,14 @@ class Goal extends OrderedModel {
     const updates = {};
     if (data.name !== undefined) updates.name = data.name;
     if (data.steps !== undefined) updates.steps = data.steps;
+    if (data.checkin !== undefined) {
+      updates.checkins = [
+        ...(current.checkins || []).filter(
+          (c) => c.month !== data.checkin.month,
+        ),
+        data.checkin,
+      ].sort((a, b) => a.month.localeCompare(b.month));
+    }
 
     const priority = await this.resolvePriorityChange(id, current, data.priority);
     if (priority !== undefined) updates.priority = priority;

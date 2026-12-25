@@ -99,7 +99,8 @@ const createProject = route(
  * Updates a project's name, task list and/or priority. Tasks are replaced
  * wholesale, which covers adding, renaming, reordering, removing, date and
  * done changes; dated undone tasks sort above undated ones and done tasks
- * always end up at the bottom of the list.
+ * always end up at the bottom of the list. `finished: true` puts the project
+ * on the shelf of finished work (`finishedAt`), `false` takes it back off.
  */
 const updateProject = route(
   {
@@ -115,6 +116,7 @@ const updateProject = route(
       name: optionalString(req.body.name, "Project name"),
       priority: optionalPriority(req.body.priority),
       tasks: tasks === undefined ? undefined : validateTasks(tasks),
+      finished: optionalBoolean(req.body.finished, "Project finished"),
     });
 
     const updated = requireFound(

@@ -21,6 +21,11 @@ const testCollections = [
   "InsightStats-Test",
   "ArchiveSummary-Test",
   "Restarts-Test",
+  "Counts-Test",
+  "Dreams-Test",
+  "Photos-Test",
+  "ReminderSettings-Test",
+  "HabitRecords-Test",
 ];
 
 (async () => {

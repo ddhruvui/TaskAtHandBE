@@ -40,6 +40,11 @@ const DEFAULT_TIMEZONE = "America/New_York";
  * Added lines are plain lines afterwards — editing, deleting or un-ticking
  * never touches the link again.
  *
+ * The evening part of a page is optional and stored only once written:
+ * `worked` (one line on what made the day work) and `tomorrow`
+ * (`{ name, when }` — the first thing to do the next day, which Today shows
+ * at the top in the morning).
+ *
  * Nothing is ever carried from one page to the next, and the cron only ever
  * adds to a page. A page left with no content (lines or notes) is
  * deleted rather than stored empty, so "a document exists
@@ -119,10 +124,15 @@ class JournalPage extends BaseModel {
     };
   }
 
-  /** True when a page has no lines and no notes. */
+  /** True when a page has no lines, no notes and nothing in its evening part. */
   static isEmpty(page) {
     const p = this.present(page);
-    return LIST_FIELDS.every((f) => (p[f] || []).length === 0) && !(p.notes || "").trim();
+    return (
+      LIST_FIELDS.every((f) => (p[f] || []).length === 0) &&
+      !(p.notes || "").trim() &&
+      !(p.worked || "").trim() &&
+      !p.tomorrow
+    );
   }
 
   /**
@@ -153,7 +163,7 @@ class JournalPage extends BaseModel {
    * needed. A page that ends up empty is deleted and the blank shape returned.
    * @param {string} date
    * A legacy page is rewritten in today's shape on its first save.
-   * @param {Object} fields  any of { habits, achieved, notes }
+   * @param {Object} fields  any of { habits, achieved, notes, worked, tomorrow }
    * @returns {Promise<Object>} the stored page, or the blank shape
    */
   static async upsert(date, fields) {

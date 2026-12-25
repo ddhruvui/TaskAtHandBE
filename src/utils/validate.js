@@ -93,6 +93,17 @@ function optionalPriority(value, label = "Priority") {
 }
 
 /**
+ * A whole number of at least 1, required.
+ * @returns {number}
+ */
+function requiredCount(value, label) {
+  if (!Number.isInteger(value) || value < 1) {
+    throw new ValidationError(`${label} must be a whole number above zero`);
+  }
+  return value;
+}
+
+/**
  * A nullable id string — `null` is a real value here (it unlinks), so it is
  * accepted and passed through.
  * @returns {string|null|undefined}
@@ -210,6 +221,7 @@ module.exports = {
   optionalText,
   optionalBoolean,
   optionalPriority,
+  requiredCount,
   optionalStringOrNull,
   dateStringOrNull,
   requiredDateString,

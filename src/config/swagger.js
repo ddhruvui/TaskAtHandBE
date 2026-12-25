@@ -60,8 +60,12 @@ const options = {
       {
         name: "Restart",
         description:
-          "Wipe the history (archive, summaries, insights, stats) and start fresh",
+          "Begin current streaks again from today; history and totals are kept",
       },
+      { name: "Counts", description: "Saved counts, e.g. Dhun in 10 minutes" },
+      { name: "Dreams", description: "Things to do one day (Dream Board)" },
+      { name: "Photos", description: "Dream Board pictures, stored in ImageKit" },
+      { name: "Reminders", description: "Phone reminder times" },
       { name: "System", description: "System health endpoints" },
     ],
     components: {
@@ -665,7 +669,7 @@ const options = {
           type: "object",
           nullable: true,
           description:
-            "One fresh start. GET /restart returns the latest, or null when the history has never been wiped.",
+            "One fresh start. GET /restart returns the latest, or null when there has never been one. Nothing is deleted by a restart.",
           properties: {
             _id: { type: "string" },
             date: {
@@ -677,12 +681,158 @@ const options = {
             restartedAt: { type: "string", format: "date-time" },
             cleared: {
               type: "object",
-              description: "Documents deleted from each collection",
+              description:
+                "Only on restarts made before they stopped deleting history: how many documents each collection lost",
               properties: {
                 taskArchive: { type: "integer", example: 412 },
                 archiveSummary: { type: "integer", example: 3 },
                 insights: { type: "integer", example: 40 },
                 insightStats: { type: "integer", example: 1 },
+              },
+            },
+          },
+        },
+        Count: {
+          type: "object",
+          properties: {
+            _id: { type: "string" },
+            date: { type: "string", example: "2026-12-24" },
+            habitName: { type: "string", example: "10 Min Heartfelt Dhun" },
+            count: { type: "integer", example: 785 },
+            minutes: {
+              type: "integer",
+              nullable: true,
+              example: 10,
+              description: "How long the count took; null when not timed",
+            },
+            source: { type: "string", enum: ["app", "journal"] },
+            createdAt: { type: "string", format: "date-time" },
+            updatedAt: { type: "string", format: "date-time" },
+          },
+        },
+        CountSummary: {
+          type: "object",
+          properties: {
+            minutes: { type: "integer", example: 10 },
+            counted: { type: "integer", example: 11 },
+            average: { type: "integer", nullable: true, example: 785 },
+            lowest: { type: "integer", nullable: true, example: 763 },
+            highest: { type: "integer", nullable: true, example: 808 },
+          },
+        },
+        Dream: {
+          type: "object",
+          properties: {
+            _id: { type: "string" },
+            name: { type: "string", example: "Write a book" },
+            priority: { type: "integer", example: 0 },
+            createdAt: { type: "string", format: "date-time" },
+            updatedAt: { type: "string", format: "date-time" },
+          },
+        },
+        Photo: {
+          type: "object",
+          properties: {
+            _id: { type: "string" },
+            url: { type: "string", description: "ImageKit URL, loaded directly by the clients" },
+            fileId: { type: "string" },
+            caption: { type: "string", example: "A house with a garden" },
+            goalId: { type: "string", nullable: true },
+            width: { type: "integer", nullable: true },
+            height: { type: "integer", nullable: true },
+            priority: { type: "integer", example: 0 },
+            createdAt: { type: "string", format: "date-time" },
+            updatedAt: { type: "string", format: "date-time" },
+          },
+        },
+        PhotoUploadAuth: {
+          type: "object",
+          properties: {
+            token: { type: "string" },
+            expire: { type: "integer", description: "Unix seconds" },
+            signature: { type: "string" },
+            publicKey: { type: "string" },
+            urlEndpoint: { type: "string" },
+            folder: { type: "string", example: "/TaskAtHand" },
+          },
+        },
+        Reminder: {
+          type: "object",
+          properties: {
+            on: { type: "boolean" },
+            time: { type: "string", example: "20:00" },
+          },
+        },
+        ReminderSettings: {
+          type: "object",
+          properties: {
+            morning: { $ref: "#/components/schemas/Reminder" },
+            afternoon: { $ref: "#/components/schemas/Reminder" },
+            evening: { $ref: "#/components/schemas/Reminder" },
+          },
+        },
+        AllTime: {
+          type: "object",
+          properties: {
+            months: {
+              type: "array",
+              description: "Newest first, the current month included",
+              items: {
+                type: "object",
+                properties: {
+                  month: { type: "string", example: "2026-12" },
+                  habitDays: { type: "integer" },
+                  tasksFinished: { type: "integer" },
+                  onTime: { type: "integer" },
+                  late: { type: "integer" },
+                  callsMade: { type: "integer" },
+                },
+              },
+            },
+            reasons: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  reason: { type: "string" },
+                  count: { type: "integer" },
+                },
+              },
+            },
+            mostMoved: {
+              type: "array",
+              description: "Open tasks postponed more than once in the raw archive",
+              items: {
+                type: "object",
+                properties: {
+                  taskId: { type: "string" },
+                  taskName: { type: "string" },
+                  headerId: { type: "string" },
+                  times: { type: "integer" },
+                  reason: { type: "string", nullable: true },
+                },
+              },
+            },
+            repeating: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  taskName: { type: "string" },
+                  scheduled: { type: "integer" },
+                  completed: { type: "integer" },
+                },
+              },
+            },
+            calls: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  callName: { type: "string" },
+                  scheduled: { type: "integer" },
+                  completed: { type: "integer" },
+                },
               },
             },
           },

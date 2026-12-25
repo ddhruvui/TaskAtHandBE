@@ -41,7 +41,7 @@ class Project extends OrderedModel {
    * When priority changes all affected projects are shifted to keep
    * contiguous order, same as headers.
    * @param {string} id
-   * @param {Object} data  { name?, tasks?, priority? }
+   * @param {Object} data  { name?, tasks?, priority?, finished? }
    * @returns {Promise<Object|null>} Updated project or null if not found
    */
   static async update(id, data) {
@@ -51,6 +51,10 @@ class Project extends OrderedModel {
     const updates = {};
     if (data.name !== undefined) updates.name = data.name;
     if (data.tasks !== undefined) updates.tasks = data.tasks;
+    // Put on the shelf (or taken back off it): the project itself is kept.
+    if (data.finished !== undefined) {
+      updates.finishedAt = data.finished ? this.stamp() : null;
+    }
 
     const priority = await this.resolvePriorityChange(id, current, data.priority);
     if (priority !== undefined) updates.priority = priority;

@@ -24,7 +24,10 @@ Node.js/Express REST API backend for the TaskAtHand application, backed by Mongo
 - **Nightly stats snapshot** — cron step 9 recomputes habit streaks, completion rates, on-time counts, reschedules and call results from the archive **every night with no AI involved** (no API key required, not affected by `skipInsights`) and stores them in `InsightStats`, readable at `GET /insights/stats/latest`. Streaks stay current daily; the coaching narrative is refreshed daily
 - **AI insights** — daily coaching report (habits on track/slipping, procrastination flags, call reminders, suggestions) generated via the Google Gemini API (`gemini-3.7-flash` by default) and stored in the `Insights` collection. The cron calls the API **once per UTC day**; a second run the same day skips. `POST /insights/generate` bypasses the gate but consumes that day's run — the one gate it does *not* bypass is vacation, which suppresses reports entirely (409) until the user is home. Tasks finished on or before their planned date count as on time, never as slippage
 - **Insights Journal** — `GET /insights/journal` lists what got done on a day (one-time tasks, habits left out) grouped by header/project in the user's time zone; `POST /insights/journal` has Gemini write it up as a few plain-language lines per group and stores it in `DaySummaries`. Asking for it never touches the journal page; the nightly cron adds it there
-- **Restart** — `POST /restart { "confirm": true }` wipes the history (`TaskArchive`, `ArchiveSummary`, `Insights`, `InsightStats`) for a fresh start and logs the day it happened (in `JOURNAL_TIMEZONE`) to `Restarts`; `GET /restart` returns the latest so clients can show "Restarted from …". Tasks, headers, goals, projects, calls, vacations and the journal are untouched. Irreversible — a POST without `confirm: true` is refused with 400
+- **Restart** — `POST /restart { "confirm": true }` begins every current streak again from today and **deletes nothing**: beads, best streaks, totals, counts, reports and the Journal stay. `GET /restart` returns the latest so clients can show "Restarted from …"
+- **All-time totals** — `GET /insights/alltime` and each habit's `beads` / `bestStreak` never go back to zero, not even for days an old restart erased (those are read from the Journal)
+- **Counts** — a day's total and a ten-minute average, kept apart; only the averages are averaged, and a day without one is unknown, not zero
+- **Dream Board** — pictures go straight from the client to ImageKit and back; the server signs uploads and keeps captions, goals and order
 - **Shared utility layer** — the rules the API repeats (undone-first/done-last ordering, contiguous `0..n-1` priorities, partial-update validation, the log-then-400/404/500 response contract, UTC calendar maths) live once in `src/utils/` and two model base classes instead of once per resource. Documented in [`wiki/`](wiki/Home.md)
 - **Swagger UI** — interactive API docs served at `/api-docs`
 - **Test isolation** — dedicated `*-Test` collections activated via `USE_TEST_DB=true`
@@ -74,8 +77,11 @@ TaskAtHandBE/
 │   │   ├── Insight.js          # Stored AI reports (one per day)
 │   │   ├── InsightStats.js     # Nightly stats snapshot: streaks, rates (no AI)
 │   │   ├── DaySummary.js       # Insights Journal: one AI write-up per day
-│   │   └── Restart.js          # Restart log; restart() wipes the four history collections
+│   │   └── Restart.js          # Restart log; restart() records the day, deletes nothing
+│   │   # also Count, HabitRecord, Photo, Dream, ReminderSettings
 │   ├── services/
+│   │   ├── allTimeService.js   # Beads, best streaks, month totals
+│   │   ├── imagekitService.js  # Signs uploads, deletes files
 │   │   ├── headerOrder.js      # Server-owned project↔header ordering
 │   │   ├── daySummaryService.js # Insights Journal: a day's done tasks, grouped + AI lines
 │   │   └── insightsService.js  # Stats computation + snapshot + Anthropic API call
@@ -103,11 +109,13 @@ TaskAtHandBE/
 │       ├── projectRoutes.js
 │       ├── archiveRoutes.js
 │       ├── insightRoutes.js
-│       └── restartRoutes.js
+│       ├── restartRoutes.js
+│       └── countRoutes.js  photoRoutes.js  dreamRoutes.js  reminderRoutes.js
 ├── tests/                      # Jest test suite
 ├── wiki/                       # Utility-layer wiki (start at Home.md)
 ├── scripts/
-│   └── cleartest.js            # Wipe test collections
+│   ├── cleartest.js            # Wipe test collections
+│   └── import-journal-counts.js # Counts written in old Journal lines → Counts (dry run without --apply)
 ├── vercel.json                 # Vercel project config (no crons — see Scheduling the daily run)
 ├── .env
 └── package.json
@@ -166,6 +174,8 @@ Server listens on **port 3002** by default.
 | `GEMINI_API_KEY` | —          | Google Gemini API key for AI insight generation (optional; insights are skipped without it) |
 | `GEMINI_MODEL` | `gemini-3.7-flash` | Which Gemini model writes the daily report. Read per call, so a restart switches it — no deploy. Set to `gemini-3.1-pro-preview` once billing is enabled (Pro has no free-tier quota) |
 | `DAY_SUMMARY_MODEL` | `gemini-3.5-flash-lite` | Model for the Insights Journal summary. A busy one hands over to `gemini-3.1-flash-lite`, `gemini-flash-lite-latest`, then `GEMINI_MODEL` |
+| `IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_PRIVATE_KEY`, `IMAGEKIT_URL_ENDPOINT` | — | ImageKit account for Dream Board pictures (optional; without all three uploads answer 503). Only the public key is ever sent to a client |
+| `IMAGEKIT_FOLDER` | `TaskAtHand` | ImageKit folder the pictures go in; `-test` is added when `USE_TEST_DB=true` |
 | `INSIGHT_RETENTION_COUNT` | `100` | How many stored AI reports survive cron step 11. Floored at the `/insights/history` ceiling (`Insight.MAX_HISTORY`), so it can only ever be raised |
 | `JOURNAL_TIMEZONE` | `America/New_York` | The time zone that decides "today" for a task ticked done by a client that sends no `journalDate` (both clients send one) |
 | `ARCHIVE_RETENTION_DAYS` | `30` | How long raw `TaskArchive` events survive before cron step 10 folds them into `ArchiveSummary` and deletes them. Clamped **up** to the 28-day insights window — a smaller value is logged and ignored |
@@ -332,6 +342,7 @@ report is missing, `insightSkipped` in the cron response names the reason.
 | `GET`  | `/archive/summary`   | Permanent monthly roll-ups, oldest first (history past the retention window) |
 | `GET`  | `/insights/stats`    | Exact computed stats: habit rates, streaks, slippage, reschedules  |
 | `GET`  | `/insights/stats/latest` | The nightly cron's stored stats snapshot (same shape + `computedAt`) |
+| `GET`  | `/insights/alltime`  | Month-by-month totals, postponing reasons, most-moved open tasks   |
 | `GET`  | `/insights/latest`   | Most recent AI insight report                                      |
 | `GET`  | `/insights/history`  | Recent AI reports, newest first (`?limit=14`)                      |
 | `POST` | `/insights/generate` | Generate a fresh AI report now (`{days}` optional, default 28)     |
@@ -342,8 +353,25 @@ report is missing, `insightSkipped` in the cron response names the reason.
 
 | Method | Path       | Description                                                                 |
 | ------ | ---------- | --------------------------------------------------------------------------- |
-| `GET`  | `/restart` | The latest restart (`{ date, restartedAt, cleared }`), or `null` if never   |
-| `POST` | `/restart` | Wipe TaskArchive, ArchiveSummary, Insights, InsightStats (`{ confirm: true }` required) |
+| `GET`  | `/restart` | The latest restart (`{ date, restartedAt }`), or `null` if never            |
+| `POST` | `/restart` | Begin current streaks again from today; deletes nothing (`{ confirm: true }` required) |
+
+### Counts, Dream Board, Reminders
+
+| Method   | Path                  | Description                                                        |
+| -------- | --------------------- | ------------------------------------------------------------------ |
+| `GET`    | `/counts`             | Every count, oldest day first                                      |
+| `GET`    | `/counts/summary`     | Average, lowest and highest (`?minutes=10&habitName=`)             |
+| `POST`   | `/counts`             | Save one (`minutes: null` for a day's total)                       |
+| `PUT`    | `/counts/:id`         | Correct one                                                        |
+| `DELETE` | `/counts/:id`         | Delete one                                                         |
+| `GET`    | `/photos`             | The board, in order                                                |
+| `GET`    | `/photos/upload-auth` | Signature for one direct upload to ImageKit                        |
+| `POST`   | `/photos`             | Put an uploaded picture on the board                               |
+| `PUT`    | `/photos/:id`         | Caption, goal or place                                             |
+| `DELETE` | `/photos/:id`         | Take it off the board and delete its file                          |
+| `GET`    | `/dreams`             | Dreams to try (also `POST`, `PUT /:id`, `DELETE /:id`)             |
+| `GET`    | `/reminders`          | The phone's three reminder times (`PUT` changes them)              |
 
 For full request/response schemas, error codes, and examples see [API_REFERENCE.md](API_REFERENCE.md).
 
@@ -405,7 +433,10 @@ npm run cleartest
 | `insights.test.js`       | Stats computation (incl. deletions, on-time vs late, habit make-ups and `POST /tasks/:id/makeup`, and every vacation rule: paused days, streak restart, the display freeze, adjusted slippage, call exemption, lifetime totals), the once-per-day report gate, and the four `/insights` endpoints |
 | `day-summary.test.js`    | Insights Journal: picking a day's done one-time tasks in the user's zone (live + archived, habits out), grouping, the AI write-up (mocked model, fallback, retries, 503s), `stale` |
 | `journal-summary.test.js` | The nightly summary in the journal: the user's lines first and untouched, no repeats (own wording, pasted, re-run, cleared page), catch-up after a busy model, its place in the cron |
-| `restart.test.js`        | `POST /restart` (confirm guard, wipes the four history collections, records the local day, leaves tasks alone, keeps the log) and `GET /restart` (null, latest) |
+| `restart.test.js`        | `POST /restart` (confirm guard, deletes nothing, records the local day, keeps the log) and `GET /restart` (null, latest) |
+| `progress.test.js`       | Counts, the Journal import, what a fresh start changes, beads, best streaks and `GET /insights/alltime` |
+| `dreamboard.test.js`     | ImageKit signing and deletes (mocked), pictures, dreams, reminders |
+| `evening-and-shelf.test.js` | Step cues and smaller days, goal check-ins, finished projects, packing lists, the Journal's evening part |
 | `done-at.test.js`        | `doneAt` lifecycle (set on done, cleared on undo/cron reset) |
 | `system.test.js`         | `GET /` and `GET /health` endpoints                        |
 | `utils.test.js`          | The shared utility layer (plus `OrderedModel`'s legacy priority backfill): ordering, priority arithmetic, collection/document helpers, validation, the route wrapper, UTC dates, stats maths, vacation arithmetic, on-call shift arithmetic |

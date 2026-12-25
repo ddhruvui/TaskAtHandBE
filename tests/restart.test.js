@@ -3,23 +3,26 @@ const app = require("../src/server");
 const { connectDB, getDatabase } = require("../src/config/db");
 const JournalPage = require("../src/models/JournalPage");
 
-const WIPED = [
+const HISTORY = [
   "TaskArchive-Test",
   "ArchiveSummary-Test",
   "Insights-Test",
   "InsightStats-Test",
+  "Counts-Test",
+  "HabitRecords-Test",
+  "JournalPages-Test",
 ];
 
 async function clearCollections() {
   const db = await getDatabase();
   await Promise.all(
-    [...WIPED, "Restarts-Test", "Headers-Test", "Tasks-Test"].map((name) =>
+    [...HISTORY, "Restarts-Test", "Headers-Test", "Tasks-Test"].map((name) =>
       db.collection(name).deleteMany({}),
     ),
   );
 }
 
-/** One document in each collection a restart empties. */
+/** One document in each collection that holds something already earned. */
 async function seedHistory() {
   const db = await getDatabase();
   await db.collection("TaskArchive-Test").insertMany([
@@ -31,6 +34,28 @@ async function seedHistory() {
     .collection("Insights-Test")
     .insertOne({ generatedAt: new Date().toISOString(), report: {} });
   await db.collection("InsightStats-Test").insertOne({ key: "latest" });
+  await db
+    .collection("Counts-Test")
+    .insertOne({ date: "2026-12-14", habitName: "Dhun", count: 808, minutes: 10 });
+  await db
+    .collection("HabitRecords-Test")
+    .insertOne({ taskName: "Run", bestStreak: 19 });
+  await db
+    .collection("JournalPages-Test")
+    .insertOne({ date: "2026-12-14", habits: ["Run"], achieved: [], notes: "" });
+}
+
+/** Everything in the history collections, as it is stored. */
+async function readHistory() {
+  const db = await getDatabase();
+  return Object.fromEntries(
+    await Promise.all(
+      HISTORY.map(async (name) => [
+        name,
+        await db.collection(name).find({}).sort({ _id: 1 }).toArray(),
+      ]),
+    ),
+  );
 }
 
 describe("Restart", () => {
@@ -62,7 +87,7 @@ describe("Restart", () => {
   });
 
   describe("POST /restart", () => {
-    test("refuses without confirm: true and wipes nothing", async () => {
+    test("refuses without confirm: true and records nothing", async () => {
       await seedHistory();
 
       for (const body of [undefined, {}, { confirm: "yes" }, { confirm: false }]) {
@@ -71,31 +96,20 @@ describe("Restart", () => {
       }
 
       const db = await getDatabase();
-      for (const name of WIPED) {
-        expect(await db.collection(name).countDocuments()).toBeGreaterThan(0);
-      }
       expect(await db.collection("Restarts-Test").countDocuments()).toBe(0);
     });
 
-    test("empties the four history collections and reports the counts", async () => {
+    test("deletes nothing: history, counts, bests and journal are untouched", async () => {
       await seedHistory();
+      const before = await readHistory();
 
       const res = await request(app)
         .post("/restart")
         .send({ confirm: true })
         .expect(201);
 
-      expect(res.body.cleared).toEqual({
-        taskArchive: 2,
-        archiveSummary: 1,
-        insights: 1,
-        insightStats: 1,
-      });
-
-      const db = await getDatabase();
-      for (const name of WIPED) {
-        expect(await db.collection(name).countDocuments()).toBe(0);
-      }
+      expect(res.body.cleared).toBeUndefined();
+      expect(await readHistory()).toEqual(before);
     });
 
     test("records today in JOURNAL_TIMEZONE as the restart date", async () => {
@@ -112,7 +126,6 @@ describe("Restart", () => {
 
       const latest = await request(app).get("/restart").expect(200);
       expect(latest.body.date).toBe(res.body.date);
-      expect(latest.body.cleared).toEqual(res.body.cleared);
     });
 
     test("leaves headers and tasks alone", async () => {

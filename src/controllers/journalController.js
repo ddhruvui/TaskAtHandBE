@@ -4,6 +4,8 @@ const {
   ValidationError,
   isDateString,
   optionalText,
+  requiredString,
+  requireObject,
   requireArray,
   definedFields,
 } = require("../utils/validate");
@@ -65,6 +67,32 @@ function optionalNotes(value) {
   return notes.replace(/\r\n/g, "\n").trimEnd();
 }
 
+/** "What made today work?", when present: one trimmed line. */
+function optionalWorked(value) {
+  const text = optionalText(value, "Journal worked");
+  if (text === undefined) return undefined;
+  if (text.length > MAX_LINE_LENGTH) {
+    throw new ValidationError(
+      `Journal worked must be at most ${MAX_LINE_LENGTH} characters`,
+    );
+  }
+  return text.replace(/\r?\n/g, " ").trim();
+}
+
+/** Tomorrow's first task, when present: `{ name, when }`, or null to clear. */
+function optionalTomorrow(value) {
+  if (value === undefined || value === null) return value;
+  requireObject(value, "Journal tomorrow must be a { name, when } object or null");
+  const name = requiredString(value.name, "Journal tomorrow name");
+  const when = (optionalText(value.when, "Journal tomorrow when") || "").trim();
+  if (name.length > MAX_LINE_LENGTH || when.length > MAX_LINE_LENGTH) {
+    throw new ValidationError(
+      `Journal tomorrow must be at most ${MAX_LINE_LENGTH} characters`,
+    );
+  }
+  return { name, when };
+}
+
 /**
  * GET /journal?from=YYYY-MM-DD&to=YYYY-MM-DD
  * Pages with something written on them, oldest first. Both bounds optional.
@@ -105,6 +133,8 @@ const saveJournalPage = route(
       habits: optionalLines(body.habits, "Journal habits"),
       achieved: optionalLines(body.achieved, "Journal achieved"),
       notes: optionalNotes(body.notes),
+      worked: optionalWorked(body.worked),
+      tomorrow: optionalTomorrow(body.tomorrow),
     });
     res.json(await JournalPage.upsert(date, fields));
   },

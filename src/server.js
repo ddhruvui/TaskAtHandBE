@@ -86,6 +86,10 @@ app.use("/archive", require("./routes/archiveRoutes"));
 app.use("/insights", require("./routes/insightRoutes"));
 app.use("/journal", require("./routes/journalRoutes"));
 app.use("/restart", require("./routes/restartRoutes"));
+app.use("/counts", require("./routes/countRoutes"));
+app.use("/dreams", require("./routes/dreamRoutes"));
+app.use("/photos", require("./routes/photoRoutes"));
+app.use("/reminders", require("./routes/reminderRoutes"));
 
 /**
  * @openapi
