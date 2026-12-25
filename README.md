@@ -304,7 +304,7 @@ report is missing, `insightSkipped` in the cron response names the reason.
 | -------- | ---------------- | ------------------------------------------------------------------------ |
 | `GET`    | `/journal`       | Pages with something written, oldest first (optional `?from=&to=`)       |
 | `GET`    | `/journal/:date` | The day's page, or a blank page (`_id: null`) if nothing was written     |
-| `PUT`    | `/journal/:date` | Save `{ habits?, achieved?, notes? }` (upsert; empty → deleted) |
+| `PUT`    | `/journal/:date` | Save `{ habits?, achieved?, notes?, base? }` (upsert; empty → deleted; `base` keeps lines added since) |
 | `DELETE` | `/journal/:date` | Clear the day's page                                                     |
 
 ### Goals
@@ -432,6 +432,7 @@ npm run cleartest
 | `archive.test.js`        | TaskArchive event log: cron archiving, reschedule + deletion logging, `GET /archive`, and vacation rules surviving the permanent monthly fold |
 | `insights.test.js`       | Stats computation (incl. deletions, on-time vs late, habit make-ups and `POST /tasks/:id/makeup`, and every vacation rule: paused days, streak restart, the display freeze, adjusted slippage, call exemption, lifetime totals), the once-per-day report gate, and the four `/insights` endpoints |
 | `day-summary.test.js`    | Insights Journal: picking a day's done one-time tasks in the user's zone (live + archived, habits out), grouping, the AI write-up (mocked model, fallback, retries, 503s), `stale` |
+| `merge-lines.test.js`    | Two edits of one Journal list merged without losing a line (unit, no database) |
 | `journal-summary.test.js` | The nightly summary in the journal: the user's lines first and untouched, no repeats (own wording, pasted, re-run, cleared page), catch-up after a busy model, its place in the cron |
 | `restart.test.js`        | `POST /restart` (confirm guard, deletes nothing, records the local day, keeps the log) and `GET /restart` (null, latest) |
 | `progress.test.js`       | Counts, the Journal import, what a fresh start changes, beads, best streaks and `GET /insights/alltime` |

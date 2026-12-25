@@ -1,4 +1,5 @@
 const BaseModel = require("./BaseModel");
+const { mergeLines } = require("../utils/mergeLines");
 
 /** The list sections of a page, in the order the clients show them. */
 const LIST_FIELDS = ["habits", "achieved"];
@@ -161,41 +162,71 @@ class JournalPage extends BaseModel {
   /**
    * Write the fields that were sent onto the page for `date`, creating it if
    * needed. A page that ends up empty is deleted and the blank shape returned.
-   * @param {string} date
    * A legacy page is rewritten in today's shape on its first save.
+   *
+   * `base` is a list as the client last saw it. With it, lines added or
+   * changed since — a habit ticked on another device, the nightly summary —
+   * are kept (`mergeLines`); without it the list sent replaces the stored one.
+   * @param {string} date
    * @param {Object} fields  any of { habits, achieved, notes, worked, tomorrow }
+   * @param {Object} [base]  any of { habits, achieved }
    * @returns {Promise<Object>} the stored page, or the blank shape
    */
-  static async upsert(date, fields) {
+  static async upsert(date, fields, base = {}) {
     const collection = await this.getCollection();
-    const stored = await collection.findOne({ date });
-    const current = this.present(stored);
-
-    if (this.isEmpty({ ...(current || this.blank(date)), ...fields })) {
-      if (current) await collection.deleteOne({ _id: current._id });
-      return this.blank(date);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const saved = await this.trySave(collection, date, fields, base);
+      if (saved) return saved;
     }
-    if (current && Object.keys(fields).length === 0) return current;
+    throw new Error(`The journal page for ${date} kept changing`);
+  }
 
-    const update = {};
-    if (stored && this.hasLegacy(stored)) {
+  /**
+   * One attempt at `upsert`, written only if the page is still the one that
+   * was read.
+   * @returns {Promise<Object|null>} the page, or null when it changed meanwhile
+   */
+  static async trySave(collection, date, fields, base) {
+    const stored = await collection.findOne({ date });
+    const current = this.present(stored) || this.blank(date);
+    // `updatedAt` alone can't tell two writes in the same millisecond apart
+    const unchanged = stored && {
+      _id: stored._id,
+      updatedAt: stored.updatedAt ?? null,
+      ...Object.fromEntries(LIST_FIELDS.map((f) => [f, stored[f] ?? null])),
+    };
+
+    const next = { ...fields };
+    for (const f of LIST_FIELDS) {
+      if (next[f] && base[f]) next[f] = mergeLines(base[f], next[f], current[f] || []);
+    }
+
+    if (this.isEmpty({ ...current, ...next })) {
+      if (!stored) return this.blank(date);
+      const { deletedCount } = await collection.deleteOne(unchanged);
+      return deletedCount ? this.blank(date) : null;
+    }
+    if (stored && Object.keys(next).length === 0) return current;
+
+    const now = this.stamp();
+    if (!stored) {
+      const page = { date, ...this.blankFields(), ...next, createdAt: now, updatedAt: now };
+      try {
+        await collection.insertOne(page);
+        return page;
+      } catch (err) {
+        if (err.code === 11000) return null; // another first save got here
+        throw err;
+      }
+    }
+
+    const update = { $set: { ...next, updatedAt: now } };
+    if (this.hasLegacy(stored)) {
       // Keep the folded legacy lines unless this save replaces the list.
-      if (fields.achieved === undefined) fields = { ...fields, achieved: current.achieved };
+      update.$set.achieved = next.achieved ?? current.achieved;
       update.$unset = Object.fromEntries(LEGACY_FIELDS.map((f) => [f, ""]));
     }
-
-    // One atomic upsert, so two first saves of the same day can't create two
-    // documents. Fields not sent keep their value, or start blank on insert.
-    const now = this.stamp();
-    const onInsert = { date, createdAt: now };
-    for (const [f, blank] of Object.entries(this.blankFields())) {
-      if (fields[f] === undefined) onInsert[f] = blank;
-    }
-    return collection.findOneAndUpdate(
-      { date },
-      { ...update, $set: { ...fields, updatedAt: now }, $setOnInsert: onInsert },
-      { upsert: true, returnDocument: "after" },
-    );
+    return collection.findOneAndUpdate(unchanged, update, { returnDocument: "after" });
   }
 
   /**

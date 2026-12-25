@@ -97,6 +97,12 @@ router.get("/:date", getJournalPage);
  *                 example: ["Call the bank"]
  *               notes:
  *                 type: string
+ *               base:
+ *                 type: object
+ *                 description: The lists sent, as the client last saw them. Lines added on the server since are then kept; without it a list sent replaces the stored one.
+ *                 properties:
+ *                   habits: { type: array, items: { type: string } }
+ *                   achieved: { type: array, items: { type: string } }
  *     responses:
  *       200:
  *         description: The saved page (or the blank page if it ended up empty)

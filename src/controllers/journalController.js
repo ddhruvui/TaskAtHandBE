@@ -93,6 +93,16 @@ function optionalTomorrow(value) {
   return { name, when };
 }
 
+/** The lists as the client last saw them, when it says so. */
+function optionalBase(value) {
+  if (value === undefined) return {};
+  requireObject(value, "Journal base must be an object");
+  return definedFields({
+    habits: optionalLines(value.habits, "Journal base habits"),
+    achieved: optionalLines(value.achieved, "Journal base achieved"),
+  });
+}
+
 /**
  * GET /journal?from=YYYY-MM-DD&to=YYYY-MM-DD
  * Pages with something written on them, oldest first. Both bounds optional.
@@ -122,7 +132,8 @@ const getJournalPage = route(
 /**
  * PUT /journal/:date
  * Save the fields sent onto the day's page, creating it if needed. A page
- * left with no content is deleted and the blank shape returned.
+ * left with no content is deleted and the blank shape returned. `base` holds
+ * the lists as the client last saw them, so lines added since are kept.
  */
 const saveJournalPage = route(
   { action: "saving journal page", failure: "Failed to save journal page" },
@@ -136,7 +147,7 @@ const saveJournalPage = route(
       worked: optionalWorked(body.worked),
       tomorrow: optionalTomorrow(body.tomorrow),
     });
-    res.json(await JournalPage.upsert(date, fields));
+    res.json(await JournalPage.upsert(date, fields, optionalBase(body.base)));
   },
 );
 

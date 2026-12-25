@@ -469,6 +469,14 @@ Journal pages — one per day, keyed by `date`, kept apart from tasks. Nothing c
 | an empty body on an existing page returns it unchanged | `PUT {}` keeps `updatedAt`                                                    |
 | rejects %j                                            | Non-array list, non-string line, non-string notes, over-long line, over 200 lines, over-long notes → 400; nothing stored |
 | rejects an invalid date                               | `PUT /journal/2026-02-30` → 400                                                |
+| keeps a line added since, in both lists               | A save with `base` keeps lines stored after the client last read, in `habits` and `achieved`; `base` is not stored |
+| removes a line deleted on the page                    | A line in `base` but not in the list sent is deleted                           |
+| clearing the page keeps what was added since, and else deletes it | Only the unseen line stays; with nothing unseen the page is deleted |
+| compares lines as they are stored                     | Extra spaces in the list or `base` are not a change                            |
+| without it, the list sent replaces the stored one     | No `base` → old behaviour                                                      |
+| saves made at the same moment all land                | Three parallel saves each keep the others' line                                |
+| first saves made at the same moment make one page     | Three parallel first saves → one document with all three lines                 |
+| rejects base %j                                       | Non-object `base`, non-array or non-string lists → 400                         |
 | lists every page oldest first                         | `GET /journal` sorted by `date`                                                |
 | filters by an inclusive from/to range                 | `?from=2026-12-01&to=2026-12-31` → only December pages                         |
 | accepts a single bound                                | `?from=` alone works                                                           |
@@ -490,6 +498,7 @@ Ticking a habit done (`PUT /tasks/:id { done: true, journalDate }`) writes it in
 | ticking only one-time tasks creates no page           | No page is stored                                                              |
 | capture goes onto the page for the journalDate sent   | The page for `journalDate`, not another day                                    |
 | appends to a page that already has writing            | Existing lines and notes kept; habit appended                                  |
+| a habit ticked while its page is open elsewhere survives that page's save | The captured line stays when a page that never saw it is saved |
 | un-ticking leaves the line, re-ticking does not add it twice | Line stays after undo; second tick is a no-op                           |
 | escapes formatting characters in task names           | `_`, `*`, `~`, `\` in a name are backslash-escaped                            |
 | updates that don't mark a task done capture nothing   | A rename with `journalDate` stores no page                                     |
@@ -1227,6 +1236,15 @@ Every rule applied end to end through `GET /insights/stats`, with seeded ranges 
 | a larger window than the ceiling is honoured            | `INSIGHT_RETENTION_COUNT=110` with 112 stored → 2 pruned              |
 
 ---
+
+## tests/merge-lines.test.js
+
+Unit tests of `mergeLines(base, mine, stored)`, which keeps both sides' changes to a list of Journal lines. No database.
+
+| Test | What it checks |
+| ---- | -------------- |
+| %s | 15 cases: lines added, edited, deleted, reordered or repeated on either side or both; a line edited on both stays in both versions; a repeated save adds nothing twice |
+| never loses a line added on either side | 500 random pairs of edits: every line added on either side is in the result once |
 
 ## tests/journal-summary.test.js
 

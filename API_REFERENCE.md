@@ -1504,6 +1504,12 @@ Upsert: creates the page if needed and changes only the fields sent.
   two are cut to two, and a line with nothing after its tabs is dropped.
 - `notes` is a string of at most 20000 characters; CRLF becomes LF and
   trailing whitespace is trimmed.
+- `base` (optional) is `{ habits?, achieved? }`: a list sent, as the client
+  last saw it. Lines added, changed or deleted on the server since then (a
+  habit ticked on another device, the nightly summary) are kept, and the
+  response holds the merged list. A line changed on both sides stays in both
+  versions. Without `base` the list sent replaces the stored one. Both clients
+  send only the fields that changed, with `base` for each list.
 - A page left with no lines and no notes is **deleted** and the blank page
   returned (`_id: null`).
 
