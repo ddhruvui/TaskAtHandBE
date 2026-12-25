@@ -4,6 +4,8 @@ const {
   ValidationError,
   isDateString,
   optionalText,
+  requiredString,
+  requireObject,
   requireArray,
   definedFields,
 } = require("../utils/validate");
@@ -65,6 +67,42 @@ function optionalNotes(value) {
   return notes.replace(/\r\n/g, "\n").trimEnd();
 }
 
+/** "What made today work?", when present: one trimmed line. */
+function optionalWorked(value) {
+  const text = optionalText(value, "Journal worked");
+  if (text === undefined) return undefined;
+  if (text.length > MAX_LINE_LENGTH) {
+    throw new ValidationError(
+      `Journal worked must be at most ${MAX_LINE_LENGTH} characters`,
+    );
+  }
+  return text.replace(/\r?\n/g, " ").trim();
+}
+
+/** Tomorrow's first task, when present: `{ name, when }`, or null to clear. */
+function optionalTomorrow(value) {
+  if (value === undefined || value === null) return value;
+  requireObject(value, "Journal tomorrow must be a { name, when } object or null");
+  const name = requiredString(value.name, "Journal tomorrow name");
+  const when = (optionalText(value.when, "Journal tomorrow when") || "").trim();
+  if (name.length > MAX_LINE_LENGTH || when.length > MAX_LINE_LENGTH) {
+    throw new ValidationError(
+      `Journal tomorrow must be at most ${MAX_LINE_LENGTH} characters`,
+    );
+  }
+  return { name, when };
+}
+
+/** The lists as the client last saw them, when it says so. */
+function optionalBase(value) {
+  if (value === undefined) return {};
+  requireObject(value, "Journal base must be an object");
+  return definedFields({
+    habits: optionalLines(value.habits, "Journal base habits"),
+    achieved: optionalLines(value.achieved, "Journal base achieved"),
+  });
+}
+
 /**
  * GET /journal?from=YYYY-MM-DD&to=YYYY-MM-DD
  * Pages with something written on them, oldest first. Both bounds optional.
@@ -94,7 +132,8 @@ const getJournalPage = route(
 /**
  * PUT /journal/:date
  * Save the fields sent onto the day's page, creating it if needed. A page
- * left with no content is deleted and the blank shape returned.
+ * left with no content is deleted and the blank shape returned. `base` holds
+ * the lists as the client last saw them, so lines added since are kept.
  */
 const saveJournalPage = route(
   { action: "saving journal page", failure: "Failed to save journal page" },
@@ -105,8 +144,10 @@ const saveJournalPage = route(
       habits: optionalLines(body.habits, "Journal habits"),
       achieved: optionalLines(body.achieved, "Journal achieved"),
       notes: optionalNotes(body.notes),
+      worked: optionalWorked(body.worked),
+      tomorrow: optionalTomorrow(body.tomorrow),
     });
-    res.json(await JournalPage.upsert(date, fields));
+    res.json(await JournalPage.upsert(date, fields, optionalBase(body.base)));
   },
 );
 

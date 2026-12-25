@@ -30,6 +30,7 @@ const {
  *   calls:     [{ callName, frequency, scheduled, completed }],
  *   oneTimeTasks: { completed, onTime, late },
  *   reschedules:  { total, pushedLater, pushedLaterNoReason },
+ *   postponeReasons: [{ reason, count }],
  *   deletions:    { count, withReason },
  *   byHeader:  [{ headerName, completed, missed, reschedules, deleted }],
  *   firstAt, lastAt, updatedAt
@@ -61,6 +62,7 @@ function emptySummary(month) {
       pushedLaterNoReason: 0,
       vacationMoves: 0,
     },
+    postponeReasons: [],
     deletions: { count: 0, withReason: 0, duringVacation: 0 },
     byHeader: [],
     firstAt: null,
@@ -264,6 +266,10 @@ function foldEvents(summary, events, vacations = []) {
             next.reschedules.vacationMoves++;
           } else if (!event.reason) {
             next.reschedules.pushedLaterNoReason++;
+          } else {
+            entry(next.postponeReasons, "reason", event.reason, () => ({
+              count: 0,
+            })).count++;
           }
         }
         headerEntry(next, event.headerName).reschedules++;

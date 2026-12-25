@@ -133,6 +133,12 @@ class Task extends BaseModel {
     }
   }
 
+  /** Every task still open, whatever its header or date. */
+  static async findUndone() {
+    const collection = await this.getCollection();
+    return collection.find({ done: false }).toArray();
+  }
+
   /**
    * Undone one-time `date` tasks scheduled inside an inclusive day range.
    *

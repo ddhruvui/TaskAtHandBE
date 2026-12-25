@@ -176,10 +176,20 @@ class Archive extends BaseModel {
    * @returns {Promise<Object<string, number>>}
    */
   static async completedCountsByName(type) {
+    return this.countsByName(type, { completed: true });
+  }
+
+  /**
+   * How many raw events of a type each named task has.
+   * @param {string} type
+   * @param {Object} [match]  extra conditions
+   * @returns {Promise<Object<string, number>>}
+   */
+  static async countsByName(type, match = {}) {
     const collection = await this.getCollection();
     const rows = await collection
       .aggregate([
-        { $match: { type, completed: true } },
+        { $match: { type, ...match } },
         { $group: { _id: "$taskName", count: { $sum: 1 } } },
       ])
       .toArray();

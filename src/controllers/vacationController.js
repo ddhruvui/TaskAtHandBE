@@ -14,7 +14,21 @@ const {
   requiredDateString,
   optionalDateString,
   optionalText,
+  optionalBoolean,
+  requireArray,
+  requiredString,
 } = require("../utils/validate");
+
+/** The lists to bring on a trip: Event ids, each once. */
+function optionalPackLists(value) {
+  if (value === undefined) return undefined;
+  const message = "packLists must be an array of event ids";
+  return [
+    ...new Set(
+      requireArray(value, message).map((id) => requiredString(id, "Each pack list")),
+    ),
+  ];
+}
 
 /** Today as the "YYYY-MM-DD" UTC day every vacation rule is measured in. */
 function today() {
@@ -138,10 +152,13 @@ const createVacation = route(
     const startDate = requiredDateString(req.body.startDate, "startDate");
     const endDate = requiredDateString(req.body.endDate, "endDate");
     const note = optionalText(req.body.note, "note");
+    const packLists = optionalPackLists(req.body.packLists);
 
     await assertValidRange(startDate, endDate);
 
-    res.status(201).json(await Vacation.create({ startDate, endDate, note }));
+    res
+      .status(201)
+      .json(await Vacation.create({ startDate, endDate, note, packLists }));
   },
 );
 
@@ -162,6 +179,8 @@ const updateVacation = route(
     const startDate = optionalDateString(req.body.startDate, "startDate");
     const endDate = optionalDateString(req.body.endDate, "endDate");
     const note = optionalText(req.body.note, "note");
+    const packLists = optionalPackLists(req.body.packLists);
+    const packed = optionalBoolean(req.body.packed, "packed");
 
     // Validate the range the row would end up with, not just the fields sent.
     await assertValidRange(
@@ -170,7 +189,13 @@ const updateVacation = route(
       id,
     );
 
-    const updated = await Vacation.update(id, { startDate, endDate, note });
+    const updated = await Vacation.update(id, {
+      startDate,
+      endDate,
+      note,
+      packLists,
+      packed,
+    });
     res.json(requireFound(updated, "Vacation not found"));
   },
 );

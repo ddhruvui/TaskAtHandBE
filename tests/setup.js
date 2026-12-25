@@ -52,6 +52,11 @@ beforeAll(async () => {
     "InsightStats-Test",
     "ArchiveSummary-Test",
     "Restarts-Test",
+    "Counts-Test",
+    "Dreams-Test",
+    "Photos-Test",
+    "ReminderSettings-Test",
+    "HabitRecords-Test",
   ];
 
   await Promise.all(

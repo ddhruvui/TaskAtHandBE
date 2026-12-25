@@ -13,6 +13,7 @@ const {
   isTimeZone,
   defaultTimeZone,
 } = require("../services/daySummaryService");
+const { buildAllTime } = require("../services/allTimeService");
 const { daysAgo } = require("../utils/dates");
 const { route, requireFound } = require("../utils/http");
 const { ValidationError, isDateString } = require("../utils/validate");
@@ -80,6 +81,22 @@ const getStats = route(
   { action: "computing stats", failure: "Failed to compute stats" },
   async (req, res) => {
     res.json(await buildStats({ periodDays: parsePeriodDays(req) }));
+  },
+);
+
+/**
+ * GET /insights/alltime
+ * The totals that never go back to zero: month by month, why things were
+ * postponed, what keeps being moved, repeating tasks and calls. Neither a
+ * missed day nor a restart lowers any of them.
+ */
+const getAllTime = route(
+  {
+    action: "computing all-time totals",
+    failure: "Failed to compute all-time totals",
+  },
+  async (req, res) => {
+    res.json(await buildAllTime());
   },
 );
 
@@ -257,6 +274,7 @@ module.exports = {
   getArchiveSummary,
   getStats,
   getStatsSnapshot,
+  getAllTime,
   getLatest,
   getHistory,
   generate,

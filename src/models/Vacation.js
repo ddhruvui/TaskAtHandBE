@@ -17,7 +17,9 @@ const { activeVacation, vacationLength } = require("../utils/vacation");
  * carry no vacation flag, so a range deleted here silently turns a forgiven
  * fortnight back into two weeks of missed habits.
  *
- * Shape: { startDate, endDate, note, createdAt, updatedAt }
+ * Shape: { startDate, endDate, note, packLists?, packedAt?, createdAt, updatedAt }
+ *  - packLists: ids of the Events (reusable lists) to bring along
+ *  - packedAt: when those lists were added to the todo, or null
  */
 class Vacation extends BaseModel {
   static collectionName = "Vacations";
@@ -35,6 +37,7 @@ class Vacation extends BaseModel {
       startDate: data.startDate,
       endDate: data.endDate,
       note: data.note || "",
+      ...(data.packLists ? { packLists: data.packLists } : {}),
       ...this.timestamps(),
     });
   }
@@ -53,6 +56,10 @@ class Vacation extends BaseModel {
     if (data.startDate !== undefined) updates.startDate = data.startDate;
     if (data.endDate !== undefined) updates.endDate = data.endDate;
     if (data.note !== undefined) updates.note = data.note;
+    if (data.packLists !== undefined) updates.packLists = data.packLists;
+    if (data.packed !== undefined) {
+      updates.packedAt = data.packed ? this.stamp() : null;
+    }
 
     return this.saveUpdates(id, updates, current);
   }

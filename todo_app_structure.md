@@ -829,42 +829,70 @@ carries `onVacation`, `frozenAt`, `vacationDaysInWindow` and
 completion count (permanent monthly summaries plus everything not yet folded
 into them — the two sets are disjoint, so they add without double-counting).
 
+**Also stored:** goal steps may carry `cue` and `smaller` (`[{ day, text }]`), goals `checkins` (`[{ month, answer }]`), projects `finishedAt`, vacations `packLists` and `packedAt`, and journal pages `worked` and `tomorrow` (`{ name, when }`). See `API_REFERENCE.md` for their rules. `ArchiveSummary` also counts why tasks were postponed (`reasons`).
+
 ---
 
-### Restart (a fresh start — wipes the history)
+### Restart (a fresh start — deletes nothing)
 
-The `Restarts` collection logs every time the history was wiped, one document
-per restart, never pruned:
+The `Restarts` collection logs every fresh start, never pruned:
 
 ```json
-{
-  "_id": "ObjectId",
-  "date": "2026-12-11",
-  "restartedAt": "ISO 8601 datetime",
-  "cleared": { "taskArchive": 412, "archiveSummary": 3, "insights": 40, "insightStats": 1 }
-}
+{ "_id": "ObjectId", "date": "2026-12-24", "restartedAt": "ISO 8601 datetime" }
 ```
 
-`POST /restart { "confirm": true }` (`Restart.restart()`) deletes **every**
-document in `TaskArchive`, `ArchiveSummary`, `Insights` and `InsightStats`,
-then inserts one of these. `date` is today in `JOURNAL_TIMEZONE` (default
-America/New_York, via `JournalPage.todayIn`) — the local day clients show as
-"Restarted from …"; `cleared` counts what was deleted.
+`POST /restart { "confirm": true }` (`Restart.restart()`) stores today in
+`JOURNAL_TIMEZONE` and touches nothing else.
 
 Rules:
 
-- **It resets the scorecard, not the plan.** Tasks, headers, goals, projects,
-  life events, calls, vacations, on-call shifts and journal pages are never
-  touched — only the four collections that measure the past.
-- **Irreversible.** Per-day events, monthly roll-ups and stored reports are
-  gone; there is no undo. A POST whose body is not `{ confirm: true }` returns
-  400 and deletes nothing.
-- **Everything downstream rebuilds on its own.** Streaks and rates read the
-  (now empty) archive and start from zero; cron step 9 writes a fresh
-  `InsightStats` the next night; with no stored report the AI report is due
-  again but skips with `no-data` until the archive has events.
-- `GET /restart` returns the latest restart, or `null` if there has never been
-  one.
+- **Only current streaks begin again.** `computeStats` gets `streaksFrom`, and
+  only `currentStreak` and the open make-up ignore earlier days. Rates, misses,
+  longest and best streaks, beads, totals, counts and reports still count them.
+- **Never make it delete anything.** The user's counts in particular must
+  outlive every restart (`progress.test.js` checks this).
+- Restarts from before this rule erased the archive and carry `cleared`.
+  `Restart.erasedBefore()` returns the day of the last one: days before it exist
+  only as Journal habit lines, read with `src/utils/journalHabits.js`.
+- `GET /restart` returns the latest, or `null`.
+
+---
+
+### Count (Dhun and other counted habits)
+
+```json
+{
+  "date": "2026-12-24", "habitName": "10 Min Heartfelt Dhun",
+  "count": 785, "minutes": 10, "source": "app | journal"
+}
+```
+
+- The user counts with a separate program and types in up to two numbers a day:
+  a **total** (`minutes: null`) and a **ten-minute average** (`minutes: 10`).
+  They never mix, and only the second feeds `GET /counts/summary`.
+- Counting is optional. A missing day is unknown, never zero.
+- `scripts/import-journal-counts.js "<habit>" [--apply]` reads older counts out
+  of Journal lines ("Dhun - 785"). It skips any day that already has a count, so
+  it can run again.
+
+---
+
+### HabitRecord (best streaks)
+
+`{ "taskName": "Read", "bestStreak": 21 }`, one per habit. The nightly snapshot
+raises it when it is beaten; nothing lowers or deletes it.
+
+---
+
+### Photo, Dream, ReminderSettings
+
+- **Photo** `{ url, fileId, caption, goalId, width, height, priority }`: a Dream
+  Board picture. Clients upload to ImageKit and display from it directly;
+  `imagekitService` only signs uploads and deletes files, the two things that
+  need the private key. Deleting a goal sets its pictures' `goalId` to `null`.
+- **Dream** `{ name, priority }`: something to try one day.
+- **ReminderSettings**: one document (`key: "reminders"`) with `morning`,
+  `afternoon` and `evening`, each `{ on, time }`. The phone sends them.
 
 ---
 
@@ -2098,15 +2126,28 @@ optional). `201` with the same view; `400` when nothing was done that day;
 
 #### `GET /restart`
 
-The latest restart (`{ _id, date, restartedAt, cleared }`), or `null` when
-the history has never been wiped. Always `200`.
+The latest restart (`{ _id, date, restartedAt }`), or `null` when there has
+never been one. Always `200`.
 
 #### `POST /restart`
 
-Body `{ "confirm": true }` (required). Wipes `TaskArchive`, `ArchiveSummary`,
-`Insights` and `InsightStats`, records today (in `JOURNAL_TIMEZONE`) and
-returns `201` with the stored restart. Anything other than `confirm: true` →
-`400`, nothing deleted. Irreversible.
+Body `{ "confirm": true }` (required). Records today (in `JOURNAL_TIMEZONE`) as
+the day current streaks count from and returns `201` with the stored restart.
+**Deletes nothing.** Anything other than `confirm: true` → `400`.
+
+---
+
+### Counts, Dream Board, Reminders, All time
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /counts`, `POST /counts`, `PUT /counts/:id`, `DELETE /counts/:id` | A day's total (`minutes: null`) or ten-minute average (`minutes: 10`) |
+| `GET /counts/summary?minutes=10&habitName=` | Average, lowest, highest over counts of one length |
+| `GET /photos/upload-auth` | Signature for one direct upload to ImageKit; `503` when not configured |
+| `GET /photos`, `POST /photos`, `PUT /photos/:id`, `DELETE /photos/:id` | Dream Board pictures (deleting also deletes the file) |
+| `GET /dreams`, `POST /dreams`, `PUT /dreams/:id`, `DELETE /dreams/:id` | Things to try one day |
+| `GET /reminders`, `PUT /reminders` | The phone's three reminder times |
+| `GET /insights/alltime` | Month totals, postponing reasons, most-moved open tasks |
 
 ---
 

@@ -1,5 +1,6 @@
 const request = require("supertest");
 const app = require("../src/server");
+const Goal = require("../src/models/Goal");
 const { connectDB, getDatabase } = require("../src/config/db");
 
 /** The `days` every step defaults to when the client doesn't pick any. */
@@ -164,6 +165,49 @@ describe("Goals CRUD", () => {
         .expect(201);
       expect(res.body.steps[0].days).toEqual(["Sun", "Mon", "Fri"]);
       await request(app).delete(`/goals/${res.body._id}`).expect(200);
+    });
+
+    test("rejects two steps with one name, whatever the case", async () => {
+      const res = await request(app)
+        .post("/goals")
+        .send({ name: "Twins", steps: [{ name: "Gym" }, { name: " gym " }] })
+        .expect(400);
+      expect(res.body.error).toContain("can't share a name");
+
+      const goal = (
+        await request(app)
+          .post("/goals")
+          .send({ name: "Twins", steps: [{ name: "Gym" }] })
+          .expect(201)
+      ).body;
+      await request(app)
+        .put(`/goals/${goal._id}`)
+        .send({ steps: [{ name: "Gym" }, { name: "GYM" }] })
+        .expect(400);
+      await request(app)
+        .put("/goals/507f1f77bcf86cd799439011")
+        .send({ steps: [{ name: "Gym" }] })
+        .expect(404);
+      await request(app).delete(`/goals/${goal._id}`).expect(200);
+    });
+
+    test("a goal that already holds twins can still be changed", async () => {
+      const goal = await Goal.create({
+        name: "Old twins",
+        steps: [
+          { name: "Gym", status: "pending" },
+          { name: "Gym", status: "pending" },
+        ],
+      });
+      const put = (steps) =>
+        request(app).put(`/goals/${goal._id}`).send({ steps });
+      await put([
+        { name: "Gym", status: "under_progress" },
+        { name: "Gym" },
+      ]).expect(200);
+      await put([{ name: "Gym" }, { name: "Gym" }, { name: "Gym" }]).expect(400);
+      await put([{ name: "Gym" }]).expect(200);
+      await request(app).delete(`/goals/${goal._id}`).expect(200);
     });
 
     test("rejects an empty days array", async () => {

@@ -1,30 +1,27 @@
 const BaseModel = require("./BaseModel");
-const Archive = require("./Archive");
-const { ArchiveSummary } = require("./ArchiveSummary");
-const Insight = require("./Insight");
-const InsightStats = require("./InsightStats");
 const JournalPage = require("./JournalPage");
 
 /**
- * A fresh start: the record of every time the history was wiped.
+ * A fresh start: the days on which current streaks began again.
  *
- * `restart()` empties the four collections that measure the past —
- * `TaskArchive` (raw events), `ArchiveSummary` (monthly roll-ups),
- * `Insights` (AI reports) and `InsightStats` (the nightly snapshot) — and logs
- * one document here saying when. Tasks, headers, goals, projects, calls,
- * vacations and the journal are untouched: a restart resets the scorecard,
- * not the plan.
+ * `restart()` **deletes nothing**. It records today, and the stats count each
+ * habit's current streak from that day on. Everything already earned stays —
+ * the archive, the monthly totals, beads, best streaks, saved counts, the
+ * coach's reports and the Journal.
  *
- * The log is kept (one document per restart, never pruned) so the Today view
- * can say "Restarted from …" and a later restart doesn't erase the earlier
- * ones.
+ * It used to wipe `TaskArchive`, `ArchiveSummary`, `Insights` and
+ * `InsightStats`. Restarts from that time carry a `cleared` field saying how
+ * much was deleted; `erasedBefore()` uses it to know which days can now only
+ * be read back from the Journal.
+ *
+ * The log is kept (one document per restart, never pruned).
  *
  * Shape:
  * ```
  * {
- *   date: "2026-12-11",             // the local day the restart counts from (JOURNAL_TIMEZONE)
+ *   date: "2026-12-11",             // the local day streaks count from (JOURNAL_TIMEZONE)
  *   restartedAt: "2026-12-11T…Z",   // the instant it ran
- *   cleared: { taskArchive, archiveSummary, insights, insightStats } // documents deleted
+ *   cleared: { taskArchive, … }     // only on restarts that erased history
  * }
  * ```
  */
@@ -34,32 +31,14 @@ class Restart extends BaseModel {
   /** Newest first — the only read that matters is the latest. */
   static sortBy = { restartedAt: -1 };
 
-  /** The collections a restart empties, keyed by the counter they report as. */
-  static CLEARED = {
-    taskArchive: Archive,
-    archiveSummary: ArchiveSummary,
-    insights: Insight,
-    insightStats: InsightStats,
-  };
-
   /**
-   * Wipe the history and record the restart.
+   * Record a fresh start as of today.
    * @returns {Promise<Object>} the stored restart document
    */
   static async restart() {
-    const cleared = {};
-    await Promise.all(
-      Object.entries(this.CLEARED).map(async ([key, model]) => {
-        const collection = await model.getCollection();
-        const { deletedCount } = await collection.deleteMany({});
-        cleared[key] = deletedCount;
-      }),
-    );
-
     return this.insert({
       date: JournalPage.todayIn(),
       restartedAt: this.stamp(),
-      cleared,
     });
   }
 
@@ -67,6 +46,22 @@ class Restart extends BaseModel {
   static async latest() {
     const collection = await this.getCollection();
     return collection.find({}).sort(this.sortBy).limit(1).next();
+  }
+
+  /**
+   * The day of the last restart that erased the archive, or null. Days before
+   * it are missing from the archive and its summaries; days from it on are
+   * all there.
+   * @returns {Promise<string|null>} "YYYY-MM-DD"
+   */
+  static async erasedBefore() {
+    const collection = await this.getCollection();
+    const last = await collection
+      .find({ cleared: { $exists: true } })
+      .sort(this.sortBy)
+      .limit(1)
+      .next();
+    return last ? last.date : null;
   }
 }
 

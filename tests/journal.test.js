@@ -182,6 +182,71 @@ describe("Journal pages", () => {
     });
   });
 
+  describe("PUT /journal/:date with the lists as last seen (base)", () => {
+    const DAY = "/journal/2026-12-04";
+    const put = async (body) => (await request(app).put(DAY).send(body).expect(200)).body;
+
+    test("keeps a line added since, in both lists", async () => {
+      await put({ habits: ["Walk"], achieved: ["Groceries"] });
+      // Another device, or the nightly summary
+      await put({ habits: ["Walk", "Dhun"], achieved: ["Groceries", "Taxes"] });
+      const page = await put({
+        habits: ["Walk far"],
+        achieved: ["Groceries", "Called Mum"],
+        base: { habits: ["Walk"], achieved: ["Groceries"] },
+      });
+      expect(page.habits).toEqual(["Walk far", "Dhun"]);
+      expect(page.achieved).toEqual(["Groceries", "Called Mum", "Taxes"]);
+      expect(page).not.toHaveProperty("base");
+    });
+
+    test("removes a line deleted on the page", async () => {
+      await put({ habits: ["Walk", "Dhun"] });
+      expect((await put({ habits: ["Dhun"], base: { habits: ["Walk", "Dhun"] } })).habits).toEqual(["Dhun"]);
+    });
+
+    test("clearing the page keeps what was added since, and else deletes it", async () => {
+      await put({ habits: ["Walk", "Dhun"] });
+      expect((await put({ habits: [], base: { habits: ["Walk"] } })).habits).toEqual(["Dhun"]);
+      expect((await put({ habits: [], base: { habits: ["Dhun"] } }))._id).toBeNull();
+      expect(await countPages()).toBe(0);
+    });
+
+    test("compares lines as they are stored", async () => {
+      await put({ habits: ["Walk"] });
+      const page = await put({ habits: ["Walk ", "Dhun"], base: { habits: [" Walk  "] } });
+      expect(page.habits).toEqual(["Walk", "Dhun"]);
+    });
+
+    test("without it, the list sent replaces the stored one", async () => {
+      await put({ habits: ["Walk", "Dhun"] });
+      expect((await put({ habits: ["Read"] })).habits).toEqual(["Read"]);
+    });
+
+    test("saves made at the same moment all land", async () => {
+      await put({ habits: ["Walk"] });
+      const names = ["A", "B", "C"];
+      await Promise.all(names.map((n) => put({ habits: ["Walk", n], base: { habits: ["Walk"] } })));
+      const { body } = await request(app).get(DAY).expect(200);
+      expect([...body.habits].sort()).toEqual(["A", "B", "C", "Walk"]);
+      expect(await countPages()).toBe(1);
+    });
+
+    test("first saves made at the same moment make one page", async () => {
+      await Promise.all(["A", "B", "C"].map((n) => put({ habits: [n], base: { habits: [] } })));
+      const { body } = await request(app).get(DAY).expect(200);
+      expect([...body.habits].sort()).toEqual(["A", "B", "C"]);
+      expect(await countPages()).toBe(1);
+    });
+
+    test.each([["a list"], [[]], [{ habits: "Walk" }], [{ achieved: [1] }]])(
+      "rejects base %j",
+      async (base) => {
+        await request(app).put(DAY).send({ habits: ["Walk"], base }).expect(400);
+      },
+    );
+  });
+
   describe("GET /journal", () => {
     beforeEach(async () => {
       for (const date of ["2026-11-30", "2026-12-02", "2026-12-01", "2027-01-01"]) {
@@ -314,6 +379,17 @@ describe("Journal capture of done tasks", () => {
     const page = (await request(app).get("/journal/2026-12-04")).body;
     expect(page.habits).toEqual(["Read", "Walk"]);
     expect(page.notes).toBe("Hi");
+  });
+
+  test("a habit ticked while its page is open elsewhere survives that page's save", async () => {
+    const day = "2026-12-04";
+    await tick(await makeTask("Dhun", { type: "day_of_week", value: ["Fri"] }), day);
+    // The open page never saw the tick
+    const res = await request(app)
+      .put(`/journal/${day}`)
+      .send({ habits: ["Walk"], base: { habits: [] } })
+      .expect(200);
+    expect(res.body.habits).toEqual(["Walk", "Dhun"]);
   });
 
   test("un-ticking leaves the line, re-ticking does not add it twice", async () => {

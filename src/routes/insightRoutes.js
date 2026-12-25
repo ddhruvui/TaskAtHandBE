@@ -3,6 +3,7 @@ const router = express.Router();
 const {
   getStats,
   getStatsSnapshot,
+  getAllTime,
   getLatest,
   getHistory,
   generate,
@@ -45,6 +46,26 @@ router.get("/stats", getStats);
  *         description: The cron has not written a snapshot yet
  */
 router.get("/stats/latest", getStatsSnapshot);
+
+/**
+ * @openapi
+ * /insights/alltime:
+ *   get:
+ *     tags: [Insights]
+ *     summary: Totals that never go back to zero (no AI)
+ *     description: >
+ *       Month-by-month habit days, tasks and calls, the reasons things were
+ *       postponed, open tasks that keep being moved, repeating tasks and calls.
+ *       Neither a missed day, the archive prune nor a restart lowers them.
+ *     responses:
+ *       200:
+ *         description: OK
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/AllTime'
+ */
+router.get("/alltime", getAllTime);
 
 /**
  * @openapi

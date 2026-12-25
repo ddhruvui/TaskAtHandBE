@@ -1,4 +1,5 @@
 const Goal = require("../models/Goal");
+const Photo = require("../models/Photo");
 const { DOW_NAMES } = require("../utils/dates");
 const {
   route,
@@ -8,6 +9,8 @@ const {
 const {
   requiredString,
   optionalString,
+  optionalText,
+  ValidationError,
   optionalPriority,
   oneOf,
   requireObject,
@@ -45,12 +48,67 @@ function validateDays(days) {
   return DOW_NAMES.filter((day) => days.includes(day));
 }
 
+const ANSWERS = ["not_yet", "a_little", "yes"];
+const MAX_CUE_LENGTH = 120;
+const MAX_SMALLER_LENGTH = 200;
+
+/** Short free text on a step: trimmed, capped, `undefined` when blank. */
+function shortText(value, label, max) {
+  const text = (optionalText(value, label) || "").trim();
+  if (text.length > max) {
+    throw new ValidationError(`${label} must be at most ${max} characters`);
+  }
+  return text || undefined;
+}
+
+/**
+ * A step's `smaller` list — a lighter version of the habit for the weekdays
+ * that are hard ("Wed: 10 minutes is enough"). At most one per day, in week
+ * order; `undefined` when there are none.
+ */
+function validateSmaller(smaller) {
+  if (smaller === undefined) return undefined;
+  const message = "Step smaller must be an array of { day, text } objects";
+  const byDay = {};
+  for (const entry of requireArray(smaller, message)) {
+    requireObject(entry, message);
+    const day = oneOf(
+      entry.day,
+      DOW_NAMES,
+      `Step smaller day must be one of: ${DOW_NAMES.join(", ")}`,
+    );
+    const text = shortText(entry.text, "Step smaller text", MAX_SMALLER_LENGTH);
+    if (!text) throw new ValidationError("Step smaller text must not be empty");
+    byDay[day] = { day, text };
+  }
+  const entries = DOW_NAMES.filter((day) => byDay[day]).map((d) => byDay[d]);
+  return entries.length > 0 ? entries : undefined;
+}
+
+/** The monthly check-in: `{ month: "YYYY-MM", answer }`. */
+function validateCheckin(checkin) {
+  if (checkin === undefined) return undefined;
+  requireObject(checkin, "Goal checkin must be a { month, answer } object");
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(checkin.month)) {
+    throw new ValidationError("Goal checkin month must be a YYYY-MM string");
+  }
+  return {
+    month: checkin.month,
+    answer: oneOf(
+      checkin.answer,
+      ANSWERS,
+      `Goal checkin answer must be one of: ${ANSWERS.join(", ")}`,
+    ),
+  };
+}
+
 /**
  * Validate and normalize a goal step list.
- * Steps are { name, status, days } objects; status defaults to "pending" and
+ * Steps are { name, status, days, cue?, smaller? } objects; status defaults to "pending" and
  * days to the whole week. A step is either pending (backlog/paused) or
  * under_progress (its daily task lives in the "One Step At A Time" todo
- * header, kept for life, scheduled on `days`).
+ * header, kept for life, scheduled on `days`). `cue` is what the habit comes
+ * right after ("after breakfast"); it and `smaller` are stored only when set.
  * Returns the normalized steps or throws a validation Error.
  */
 function validateSteps(steps) {
@@ -66,8 +124,41 @@ function validateSteps(steps) {
       STEP_STATUSES,
       `Step status must be one of: ${STEP_STATUSES.join(", ")}`,
     );
-    return { name, status, days: validateDays(step.days) };
+    return {
+      name,
+      status,
+      days: validateDays(step.days),
+      ...definedFields({
+        cue: shortText(step.cue, "Step cue", MAX_CUE_LENGTH),
+        smaller: validateSmaller(step.smaller),
+      }),
+    };
   });
+}
+
+/** Step names match without case or outer spaces, as they do against tasks. */
+const stepKey = (step) => step.name.trim().toLowerCase();
+
+/**
+ * Two steps of one goal can't share a name: a step finds its daily task by
+ * name, so a twin would point at the same task. `current` is the goal's stored
+ * steps; a goal that already holds twins can still be changed, just not given
+ * another.
+ */
+function rejectRepeatedSteps(steps, current = []) {
+  const countByName = (list) =>
+    list.reduce(
+      (counts, step) =>
+        counts.set(stepKey(step), (counts.get(stepKey(step)) || 0) + 1),
+      new Map(),
+    );
+  const before = countByName(current);
+  for (const [key, count] of countByName(steps)) {
+    if (count > Math.max(1, before.get(key) || 0)) {
+      const { name } = steps.findLast((step) => stepKey(step) === key);
+      throw new ValidationError(`Two steps in a goal can't share a name: "${name}"`);
+    }
+  }
 }
 
 /**
@@ -91,10 +182,9 @@ const createGoal = route(
   async (req, res) => {
     const { steps } = req.body;
     const name = requiredString(req.body.name, "Goal name");
-    const goal = await Goal.create({
-      name,
-      steps: steps === undefined ? [] : validateSteps(steps),
-    });
+    const validSteps = steps === undefined ? [] : validateSteps(steps);
+    rejectRepeatedSteps(validSteps);
+    const goal = await Goal.create({ name, steps: validSteps });
     res.status(201).json(goal);
   },
 );
@@ -116,7 +206,15 @@ const updateGoal = route(
       name: optionalString(req.body.name, "Goal name"),
       priority: optionalPriority(req.body.priority),
       steps: steps === undefined ? undefined : validateSteps(steps),
+      checkin: validateCheckin(req.body.checkin),
     });
+    if (updates.steps) {
+      const current = requireFound(
+        await Goal.findById(req.params.id),
+        "Goal not found",
+      );
+      rejectRepeatedSteps(updates.steps, current.steps);
+    }
 
     const updated = await Goal.update(req.params.id, updates);
     res.json(requireFound(updated, "Goal not found"));
@@ -126,13 +224,14 @@ const updateGoal = route(
 /**
  * DELETE /goals/:id
  * Deletes a goal. Tasks already added to the todo from its steps are
- * untouched.
+ * untouched, and its Dream Board pictures stay without a goal.
  */
 const deleteGoal = route(
   { action: "deleting goal", failure: "Failed to delete goal" },
   async (req, res) => {
     const { id } = req.params;
     requireFound(await Goal.delete(id), "Goal not found");
+    await Photo.unlinkGoal(id);
     res.json({ deleted: id });
   },
 );

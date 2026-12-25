@@ -1,6 +1,10 @@
 const Archive = require("../models/Archive");
 const Insight = require("../models/Insight");
 const InsightStats = require("../models/InsightStats");
+const Goal = require("../models/Goal");
+const HabitRecord = require("../models/HabitRecord");
+const Restart = require("../models/Restart");
+const { habitTotals } = require("./allTimeService");
 const {
   DOW_NAMES,
   utcDayStart,
@@ -166,7 +170,11 @@ async function recordMakeUp(task, headerName) {
       madeUp: !e.completed && madeUp.has(e.dueDate),
     }));
 
-  const candidate = makeUpCandidate(results, today);
+  const restart = await Restart.latest();
+  const candidate = makeUpCandidate(
+    daysFrom(results, restart && restart.date),
+    today,
+  );
   if (!candidate.dueDate) throw new ValidationError(candidate.reason);
 
   const stored = await Archive.append({
@@ -179,6 +187,11 @@ async function recordMakeUp(task, headerName) {
     doneAt: new Date(),
   });
   return { ...stored, restores: candidate.restores };
+}
+
+/** The results from a day on — all of them when there is no such day. */
+function daysFrom(results, day) {
+  return day ? results.filter((r) => r.dueDate >= day) : results;
 }
 
 /** `makeUpCandidate` as the stats report it: the open make-up, or null. */
@@ -216,9 +229,12 @@ function openMakeUp(results, today) {
  * @param {Array} [options.vacations]  Stored ranges; omitted means "no vacations"
  * @param {string} [options.today]  "YYYY-MM-DD"; enables each habit's `makeUp`
  *   age check (see `makeUpCandidate`)
+ * @param {string} [options.streaksFrom]  "YYYY-MM-DD"; the last fresh start.
+ *   Only the *current* streak and the open make-up ignore earlier days —
+ *   rates, longest streaks, misses and totals still count all of them.
  * @returns {Object}
  */
-function computeStats(events, { vacations = [], today } = {}) {
+function computeStats(events, { vacations = [], today, streaksFrom } = {}) {
   const habits = {};
   const makeUps = {}; // habit key → Set of made-up dueDates
   const recurringTasks = {};
@@ -424,6 +440,8 @@ function computeStats(events, { vacations = [], today } = {}) {
     // Kept days: done on the day, or made up before the next scheduled day.
     const completed = countWhere(results, keepsStreak);
 
+    const sinceRestart = daysFrom(results, streaksFrom);
+
     const missedByDow = {};
     for (const r of results) {
       if (keepsStreak(r) || wasPaused(r)) continue;
@@ -444,15 +462,15 @@ function computeStats(events, { vacations = [], today } = {}) {
       // is exactly the requested behaviour: the streak restarts on return
       // rather than spanning the trip. A made-up miss is the one non-completed
       // day that keeps the run going.
-      currentStreak: trailingStreak(results, keepsStreak),
+      currentStreak: trailingStreak(sinceRestart, keepsStreak),
       longestStreak: longestRun(results, keepsStreak),
       madeUpDays: countWhere(results, (r) => r.madeUp),
       // The missed day the user can still cover, and the streak it would
       // bring back — null when there is nothing open (the clients show the
       // make-up action only when this is set).
-      makeUp: openMakeUp(results, today),
+      makeUp: openMakeUp(sinceRestart, today),
       missedByDow,
-      recentResults: results.slice(-14),
+      recentResults: results.slice(-28),
     };
   });
 
@@ -612,6 +630,7 @@ Vacation rules (these override the procrastination rules above):
 - calls with exemptPeriods had a period almost entirely swallowed by a trip; those periods do not count as misses. Periods only partly covered DO still count — a short trip is not a reason to skip ringing someone.
 - When precomputedStats.vacation.justReturnedFrom is present, the user has just come back from a break of that many days. Open by acknowledging it in one short sentence, then give a RESTART plan: pick the one or two things most worth resuming first and say how to restart them small. Do NOT inventory everything that lapsed, do not judge the break, and do not evaluate whether the previous report's suggestions were followed — they were given before or during a holiday and have not had a fair run.
 - When vacation.frozenAt is set the numbers are as of that day, not today.
+- restartedOn is the day the user chose to begin their current streaks again (null if never). Their earlier history is all still in the data. A short currentStreak right after that day is a fresh start, not a lapse: judge habits on completionRate, and cite bestStreak or beads (every day ever kept) when you mention what they have built.
 - Keep every list item to one or two sentences.`;
 
 /**
@@ -685,13 +704,35 @@ async function buildStats({ periodDays = DEFAULT_PERIOD_DAYS } = {}) {
       })
     : all;
 
-  const stats = computeStats(events, { vacations, today });
+  const restart = await Restart.latest();
+  const stats = computeStats(events, {
+    vacations,
+    today,
+    streaksFrom: restart ? restart.date : undefined,
+  });
 
-  const lifetime = await lifetimeHabitTotals();
-  stats.habits = stats.habits.map((habit) => ({
-    ...habit,
-    lifetimeCompleted: lifetime[habit.taskName] || habit.completed,
-  }));
+  // Goal steps too, not only habits in the window: a paused or brand-new
+  // habit still shows the beads it has.
+  const steps = (await Goal.findAll()).flatMap((goal) => goal.steps || []);
+  const [lifetime, totals] = await Promise.all([
+    lifetimeHabitTotals(),
+    habitTotals([
+      ...stats.habits.map((habit) => habit.taskName),
+      ...steps.map((step) => step.name),
+    ]),
+  ]);
+  const totalsFor = new Map(totals.map((t) => [t.taskName, t]));
+  stats.habits = stats.habits.map((habit) => {
+    const total = totalsFor.get(habit.taskName);
+    total.bestStreak = Math.max(total.bestStreak, habit.longestStreak);
+    return {
+      ...habit,
+      lifetimeCompleted: lifetime[habit.taskName] || habit.completed,
+      beads: total.beads,
+      bestStreak: total.bestStreak,
+    };
+  });
+  stats.habitTotals = totals;
 
   const active = activeVacation(vacations, today);
   const windowFrom = windowStart.toISOString().slice(0, 10);
@@ -699,6 +740,8 @@ async function buildStats({ periodDays = DEFAULT_PERIOD_DAYS } = {}) {
   return {
     periodDays,
     eventCount: events.length,
+    // The day current streaks count from, or null.
+    restartedOn: restart ? restart.date : null,
     vacation: {
       onVacation: Boolean(active),
       active: active ? { ...active, totalDays: vacationLength(active) } : null,
@@ -737,6 +780,8 @@ async function refreshStatsSnapshot({ periodDays = DEFAULT_PERIOD_DAYS } = {}) {
   } = await buildStats({
     periodDays,
   });
+
+  await HabitRecord.raise(stats.habits);
 
   // An empty archive is still a real answer (every streak is 0) — storing it
   // keeps `computedAt` honest instead of leaving yesterday's numbers around.
