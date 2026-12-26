@@ -183,7 +183,7 @@ Calls CRUD — people the user must call biweekly or monthly (completely indepen
 
 ## tests/vacation.test.js
 
-Vacations CRUD and the re-date flow — booked time off, where a missed day is not procrastination. Both dates are inclusive, ranges may not overlap, and the documents are never pruned because every vacation rule is re-derived from them at read time.
+Vacations CRUD and the re-date task list — booked time off, where a missed day is not procrastination. Both dates are inclusive, ranges may not overlap, and the documents are never pruned because every vacation rule is re-derived from them at read time.
 
 ### POST /vacations — booking
 
@@ -243,15 +243,6 @@ Vacations CRUD and the re-date flow — booked time off, where a missed day is n
 | excludes recurring tasks — they cannot be moved, only exempted | `day_of_week` / `day_of_month` never appear                            |
 | excludes tasks already done                           | Nothing to re-date                                                             |
 | 404s for an unknown vacation                          | Fake ObjectId → 404                                                            |
-
-### Re-dating out of a vacation
-
-| Test                                                  | What it checks                                                                |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
-| flags the reschedule as a vacationMove                | `PUT /tasks/:id { ecd, vacationMove: true }` → `task_rescheduled` event carries `vacationMove: true`, so a trip booked in advance is never read as procrastination |
-| an ordinary postpone is not flagged                   | `vacationMove: false` on a normal reschedule                                   |
-| vacationMove is never written onto the task itself    | The response body has no `vacationMove` field                                  |
-| rejects a non-boolean vacationMove                    | `"yes"` → 400                                                                  |
 
 ---
 
@@ -324,7 +315,6 @@ What never goes back to zero: counts, beads, best streaks and all-time totals, a
 | --- | --- |
 | is empty, not an error, before anything has happened | Empty lists |
 | adds folded months, raw events and erased Journal days | The three sources together |
-| most moved lists open tasks put off more than once | Done and once-moved tasks are left out |
 
 ---
 
@@ -400,12 +390,6 @@ Step cues and smaller days, the monthly goal check-in, finished projects, packin
 | --- | --- |
 | saves what worked and tomorrow's first task | `worked` and `tomorrow` on the page |
 | a page holding only the evening part is not empty, and clears | It is stored, then removed once blank |
-
-### Monthly summaries keep why things were postponed
-
-| Test | What it checks |
-| --- | --- |
-| counts each stated reason once the events are folded | Reasons survive the monthly fold |
 
 ---
 
@@ -953,7 +937,7 @@ Tests the four cron HTTP endpoints.
 
 ## tests/archive.test.js
 
-Tests the TaskArchive event log: cron archiving (Steps 0 and 5), reschedule logging from `PUT /tasks/:id`, deletion logging from `DELETE /tasks/:id`, and the `GET /archive` endpoint. Cron runs use the date override `2026-03-08` (a Sunday), so "yesterday" is Sat `2026-03-07`.
+Tests the TaskArchive event log: cron archiving (Steps 0 and 5), date changes and deletes leaving no trace, and the `GET /archive` endpoint. Cron runs use the date override `2026-03-08` (a Sunday), so "yesterday" is Sat `2026-03-07`.
 
 ### Cron Step 0 — archive yesterday's outcomes
 
@@ -978,34 +962,24 @@ Tests the TaskArchive event log: cron archiving (Steps 0 and 5), reschedule logg
 | Test                                                            | What it checks                                                              |
 | --------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | archives a header's done tasks before the cascade delete        | `DELETE /headers/:id` logs a `task_completed` event for every done task (any ECD type) with `taskName`, `headerName`, `ecdType`, `plannedFor` (date only), `doneAt`; undone task not logged |
-| does not archive undone tasks on a header delete cascade        | A header with only an undone task logs no `task_completed` and no `task_deleted` on delete |
+| does not archive undone tasks on a header delete cascade        | A header with only an undone task logs nothing on delete |
 
-### task_rescheduled — logged on ECD change
+### Changing a date — never recorded
 
-| Test                                                        | What it checks                                                  |
-| ----------------------------------------------------------- | ----------------------------------------------------------------- |
-| logs fromEcd/toEcd with pushedLater=true when a date moves later | The procrastination signal: `2026-07-20` → `2026-07-25`       |
-| pushedLater=false when a date moves earlier                 | Pulling a date in is not a "push"                                 |
-| pushedLater=false when the ECD type changes away from date  | `date` → `day_of_week` logs the change but not as pushed later    |
-| does not log when the ECD is unchanged                      | Sending the identical ECD writes no archive event                 |
-| stores the trimmed postpone reason on the event            | `{ reason: "  waiting on the vendor  " }` → event `reason: "waiting on the vendor"` |
-| stores reason=null when a postpone has no reason           | Postpone with no `reason` in the body → event `reason: null`       |
-| treats a blank/whitespace reason as no reason              | `{ reason: "   " }` → event `reason: null`                         |
-| rejects a non-string reason with 400 and logs nothing      | `{ reason: 42 }` → `400`, no `task_rescheduled` event written      |
-| does not persist reason onto the task document             | Response body has no `reason` field — it only annotates the archive event |
+| Test | What it checks |
+| --- | --- |
+| moving a task later / earlier / to a repeating schedule / to no date logs nothing | The archive stays empty whatever the change |
+| ignores the reason and vacationMove an older app still sends | `200`, not stored on the task, nothing archived |
+| a moved task is on time when finished by its new date | Lateness is judged against the latest date, so a move costs nothing |
 
-### task_deleted — logged on manual delete of an undone task
+### Deleting a task — never counts against the user
 
-| Test                                                          | What it checks                                                              |
-| ------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| logs a task_deleted event with the reason for an undone task  | Full event shape: `taskId`, `taskName`, `headerName`, `ecdType`, `ecd`, `reason` |
-| trims the reason before storing it                            | `"  too big  "` → `"too big"`; `ecdType: null` for a no-ECD task           |
-| logs task_deleted with reason=null when no reason is provided | Undone delete without a body still archives, `reason: null`                |
-| does NOT log task_deleted when a done task is deleted         | Done tasks were accomplished — no deletion event                           |
-| does NOT log task_deleted when the task is no longer required | `{ noLongerRequired: true }` → task removed, no archive event              |
-| still logs task_deleted when noLongerRequired is false        | `{ reason, noLongerRequired: false }` archives as usual                    |
-| rejects a non-boolean noLongerRequired with 400 and keeps the task | `{ noLongerRequired: "yes" }` → 400, task kept, no archive event      |
-| rejects a non-string reason with 400                          | `{ reason: {…} }` → 400 and no archive event                               |
+| Test | What it checks |
+| --- | --- |
+| an undone task leaves no trace | Task gone, archive empty |
+| ignores the body an older app still sends | `reason` and `noLongerRequired` (even a non-boolean) → `200`, archive empty |
+| a finished one-time task still counts as done | One `task_completed`, not logged again by the cron |
+| a ticked repeating task is not archived as a one-time one | Its result is the cron's job |
 
 ### GET /archive
 
@@ -1022,7 +996,7 @@ Tests the TaskArchive event log: cron archiving (Steps 0 and 5), reschedule logg
 | --------------------------------------------------------- | ---------------------------------------------------------------------- |
 | keeps events inside the retention window                | A 5-day-old event survives; `archiveEventsPruned: 0`, `archiveCutoff: null` |
 | folds an expired event into its month and deletes the raw row | A 45-day-old event becomes an `ArchiveSummary` month and leaves `TaskArchive` |
-| counts habit hits and misses, and rolls them up per header | `scheduled`/`completed` per habit, `reschedules`, and the `byHeader` rollup |
+| counts habit hits and misses, and rolls them up per header | `scheduled`/`completed` per habit and the `byHeader` rollup; an old `task_rescheduled` event adds nothing |
 | applies the on-time rule to completed one-off tasks     | Done on the planned day is on time; done after it is late            |
 | a second run neither double-counts nor resurrects anything | Re-running the cron prunes 0 and leaves the month's counts unchanged |
 | re-folding a day already summarised counts it once      | `foldEvents` on the same events returns `folded: 0` — the crash-between-fold-and-delete case |
@@ -1042,7 +1016,6 @@ Per-day detail is deleted once folded, so the monthly totals are the only place 
 | folds a vacation miss as paused, not as a missed scheduled day | `habits[].paused`, `scheduled` untouched, `byHeader[].paused`, `vacationDays` |
 | folds an ordinary miss as a miss                        | No vacation → `scheduled: 1`, `paused: 0`, `vacationDays: 0`            |
 | still credits a habit done while away                   | A completed vacation day is an ordinary hit — credit is never removed   |
-| folds a vacationMove apart from the unexcused postpone count | `reschedules.vacationMoves: 1`, `pushedLaterNoReason: 0`           |
 | folds on-time using vacation-adjusted slippage          | A task that outlived a trip is on time, not late                        |
 | a summary written before vacation existed gains the counters safely | `withDefaults` normalizes a legacy document; no counter becomes `NaN` |
 
@@ -1063,11 +1036,8 @@ Tests the stats engine (via `GET /insights/stats` with seeded archive events), t
 | computes one-time task slippage from plannedFor vs doneAt         | Planned Jul 6, done Jul 8 → `slippageDays: 2`, `onTime: false`, `lateCount: 1`; null `plannedFor` → null slippage and null `onTime`, excluded from the rollups |
 | reports zero slippage for a task completed on its scheduled date, whatever the time of day | Planned Jul 6, done Jul 6 at 07:15 / 12:30 / 23:59 → `slippageDays: 0` and `onTime: true` for all three, `avgSlippageDays: 0`, `onTimeCount: 3` (part-days never round up to a day of slip) |
 | counts slippage in whole days across a boundary and keeps an early finish out of the average | Planned Jul 6, done Jul 7 at 00:30 → `1` (`onTime: false`); done Jul 4 at 18:00 → `-2` (`onTime: true`); early counts as 0 slip, so `avgSlippageDays: 0.5` with `onTimeCount: 1`, `lateCount: 1` |
-| counts reschedules and pushedLater per task, most-rescheduled first | Two tasks (2 vs 1 reschedules) → sorted by total descending, pushedLater counted |
-| splits pushed-later postpones by reason and collects stated reasons | Per task: `pushedLaterWithReason`/`pushedLaterNoReason` split, `reasons[]` holds only the stated postpone reasons |
-| rolls up completed/missed/reschedules per header                  | `byHeader` bucket math across event types (incl. `deleted` field)                |
-| aggregates task_deleted events into deletions and per-header counts | 3 deletions (2 with reason) → `deletions.count 3`, `withReason 2`, `recent` shape; `byHeader.*.deleted` counts |
-| returns an empty deletions rollup when there are no task_deleted events | Habit-only archive → `deletions: { count: 0, withReason: 0, recent: [] }`   |
+| rolls up completed/missed per header                              | `byHeader` bucket math across event types                                        |
+| deletes and date changes an older version logged count for nothing | Old `task_deleted` / `task_rescheduled` events: `eventCount: 0`, no `deletions` or `reschedules`, hidden from `GET /archive` |
 | respects the days query param                                     | `?days=7` → `periodDays: 7`                                                      |
 
 ### GET /insights/latest
@@ -1160,14 +1130,6 @@ Every rule applied end to end through `GET /insights/stats`, with seeded ranges 
 | a period almost entirely swallowed by a trip is exempt   | `exemptPeriods: 1`, `scheduled: 0`, no miss streak                    |
 | a short trip does not excuse a whole fortnight           | `exemptPeriods: 0`, `currentMissStreak: 1`                            |
 | an exempt period does not continue a miss streak across it | The streak stops at the exempt period                               |
-
-**Reschedules and deletions**
-
-| Test                                                    | What it checks                                                     |
-| --------------------------------------------------------- | -------------------------------------------------------------------- |
-| a vacationMove is counted apart from both reason buckets | `vacationMoves: 1`, both `pushedLater*` buckets 0                     |
-| an unflagged postpone is still unexcused procrastination | The ordinary case is unchanged                                        |
-| a deletion made on vacation is counted but labelled      | `count: 1`, `duringVacation: 1`                                       |
 
 **Lifetime habit totals**
 
@@ -1413,7 +1375,7 @@ Runs against a real collection seeded with four rows in `H1` and two in `H2`.
 | ---------------------------------------------------------- | ------------------------------------------------------------------- |
 | requiredString trims and rejects every empty shape       | `undefined`, `null`, `""`, whitespace, numbers, objects all → 400 message |
 | optionalString lets undefined through but not a blank value | The create/update asymmetry                                      |
-| optionalText allows an empty string but not a non-string | Notes and reasons may be `""`                                       |
+| optionalText allows an empty string but not a non-string | Notes may be `""`                                       |
 | optionalBoolean accepts false and rejects truthy non-booleans | `false` is a value, `"true"` is not                            |
 | optionalPriority requires a non-negative integer         | `-1`, `1.5`, `"2"`, `null` → 400                                    |
 | optionalStringOrNull keeps null as a real value          | `null` unlinks; `undefined` means "not sent"                        |
@@ -1461,7 +1423,7 @@ Runs against a real collection seeded with four rows in `H1` and two in `H2`.
 | trailingStreak counts only the run at the end     | Habit streaks (completions) and call miss streaks (the inverse)      |
 | longestRun finds the longest run anywhere         | `longestStreak`                                                      |
 | average rounds to one decimal and returns null when empty | "No data" is `null`, not 0                                    |
-| countWhere counts matches                         | On-time / late / with-reason counts                                  |
+| countWhere counts matches                         | On-time / late counts                                  |
 
 ### utils/vacation
 
@@ -1492,12 +1454,10 @@ The arithmetic behind every vacation rule, shared by the live stats and the perm
 | isCallPeriodExempt: a short trip never excuses a period | A fortnight of not calling is not forgiven by three days away        |
 | eventDay: outcome events use dueDate                    | Habit/task/call results                                              |
 | eventDay: a completion uses the day it was finished     | Not its insertion time                                               |
-| eventDay: a reschedule uses its own timestamp           | Reschedules and deletions have no `dueDate`                          |
+| eventDay: an event with no day of its own uses its timestamp | The fallback                                                    |
 | isPausedResult: a missed day on vacation is paused      | The core rule                                                        |
 | isPausedResult: a day the user actually did is never paused | Vacation removes the penalty, never the credit                   |
 | isPausedResult: a missed day outside the trip is an ordinary miss | No over-forgiveness                                         |
-| isVacationEvent: an event during the trip qualifies on its timestamp | The during-trip case                                    |
-| isVacationEvent: a trip booked in advance qualifies only via the flag | Why `vacationMove` has to be explicit                  |
 | adjustedSlippage subtracts the trip from a task that outlived it | Planned Aug 1, done Aug 20, away Aug 3–15 → 6 days late, not 19 |
 | adjustedSlippage: a task planned mid-trip behaves as if due the day back | Planned Aug 5 → 4 days late                             |
 | adjustedSlippage leaves an unaffected task alone        | No trip in the gap → unchanged                                       |

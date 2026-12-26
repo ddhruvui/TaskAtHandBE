@@ -641,7 +641,7 @@ async function step8ResetCalls(callsCol, today) {
 
 /**
  * Step 9 — Refresh the exact stats snapshot (streaks, completion rates,
- * on-time counts, reschedules, calls) from the archive.
+ * on-time counts, calls) from the archive.
  *
  * Runs **every night and needs no AI**: it is arithmetic over `TaskArchive`,
  * so it works without an `GEMINI_API_KEY` and regardless of whether the

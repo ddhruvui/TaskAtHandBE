@@ -335,153 +335,42 @@ describe("Insights", () => {
       expect(res.body.oneTimeTasks.lateCount).toBe(1);
     });
 
-    test("counts reschedules and pushedLater per task, most-rescheduled first", async () => {
-      await seedArchive([
-        {
-          type: "task_rescheduled",
-          taskId: "t1",
-          taskName: "Dodger",
-          headerName: "Work",
-          pushedLater: true,
-        },
-        {
-          type: "task_rescheduled",
-          taskId: "t1",
-          taskName: "Dodger",
-          headerName: "Work",
-          pushedLater: false,
-        },
-        {
-          type: "task_rescheduled",
-          taskId: "t2",
-          taskName: "Once",
-          headerName: "Work",
-          pushedLater: false,
-        },
-      ]);
-
-      const res = await request(app).get("/insights/stats").expect(200);
-      expect(res.body.reschedules).toHaveLength(2);
-      expect(res.body.reschedules[0].taskName).toBe("Dodger");
-      expect(res.body.reschedules[0].total).toBe(2);
-      expect(res.body.reschedules[0].pushedLater).toBe(1);
-      expect(res.body.reschedules[1].taskName).toBe("Once");
-    });
-
-    test("splits pushed-later postpones by reason and collects stated reasons", async () => {
-      await seedArchive([
-        {
-          type: "task_rescheduled",
-          taskId: "t1",
-          taskName: "Dodger",
-          headerName: "Work",
-          pushedLater: true,
-          reason: "blocked on vendor",
-        },
-        {
-          type: "task_rescheduled",
-          taskId: "t1",
-          taskName: "Dodger",
-          headerName: "Work",
-          pushedLater: true,
-          reason: null,
-        },
-        {
-          type: "task_rescheduled",
-          taskId: "t1",
-          taskName: "Dodger",
-          headerName: "Work",
-          pushedLater: false,
-          reason: "moved up",
-        },
-      ]);
-
-      const res = await request(app).get("/insights/stats").expect(200);
-      const dodger = res.body.reschedules[0];
-      expect(dodger.pushedLater).toBe(2);
-      expect(dodger.pushedLaterWithReason).toBe(1);
-      expect(dodger.pushedLaterNoReason).toBe(1);
-      expect(dodger.reasons).toEqual(["blocked on vendor"]);
-    });
-
-    test("rolls up completed/missed/reschedules per header", async () => {
-      await seedArchive([
-        ...habitEvents,
-        {
-          type: "task_rescheduled",
-          taskId: "t1",
-          taskName: "Dodger",
-          headerName: "Health",
-          pushedLater: true,
-        },
-      ]);
+    test("rolls up completed/missed per header", async () => {
+      await seedArchive(habitEvents);
 
       const res = await request(app).get("/insights/stats").expect(200);
       expect(res.body.byHeader.Health).toEqual({
         completed: 3,
         missed: 1,
         paused: 0, // days a vacation excused; none here
-        reschedules: 1,
-        deleted: 0,
       });
     });
 
-    test("aggregates task_deleted events into deletions and per-header counts", async () => {
+    test("deletes and date changes an older version logged count for nothing", async () => {
       await seedArchive([
         {
           type: "task_deleted",
           taskId: "d1",
           taskName: "Learn cello",
           headerName: "Hobbies",
-          ecdType: "date",
-          reason: "too big, kept putting it off",
+          reason: "too big",
         },
         {
-          type: "task_deleted",
-          taskId: "d2",
-          taskName: "Old idea",
-          headerName: "Hobbies",
-          ecdType: null,
-          reason: null,
-        },
-        {
-          type: "task_deleted",
-          taskId: "d3",
-          taskName: "Duplicate",
+          type: "task_rescheduled",
+          taskId: "t1",
+          taskName: "Dodger",
           headerName: "Work",
-          ecdType: "day_of_week",
-          reason: "no longer needed",
+          pushedLater: true,
         },
       ]);
 
-      const res = await request(app).get("/insights/stats").expect(200);
-      expect(res.body.deletions.count).toBe(3);
-      expect(res.body.deletions.withReason).toBe(2);
-      expect(res.body.deletions.recent).toHaveLength(3);
-      const cello = res.body.deletions.recent.find(
-        (d) => d.taskName === "Learn cello",
-      );
-      expect(cello).toEqual({
-        taskName: "Learn cello",
-        headerName: "Hobbies",
-        ecdType: "date",
-        reason: "too big, kept putting it off",
-        duringVacation: false,
-      });
-      expect(res.body.byHeader.Hobbies.deleted).toBe(2);
-      expect(res.body.byHeader.Work.deleted).toBe(1);
-    });
-
-    test("returns an empty deletions rollup when there are no task_deleted events", async () => {
-      await seedArchive(habitEvents);
-
-      const res = await request(app).get("/insights/stats").expect(200);
-      expect(res.body.deletions).toEqual({
-        count: 0,
-        withReason: 0,
-        duringVacation: 0,
-        recent: [],
-      });
+      const { body } = await request(app).get("/insights/stats").expect(200);
+      expect(body.eventCount).toBe(0);
+      expect(body.byHeader).toEqual({});
+      expect(body).not.toHaveProperty("deletions");
+      expect(body).not.toHaveProperty("reschedules");
+      const archive = await request(app).get("/archive").expect(200);
+      expect(archive.body).toEqual([]);
     });
 
     test("respects the days query param", async () => {
@@ -1193,60 +1082,6 @@ describe("Insights", () => {
 
         const res = await request(app).get("/insights/stats").expect(200);
         expect(res.body.calls[0].currentMissStreak).toBe(0);
-      });
-    });
-
-    describe("Reschedules and deletions", () => {
-      test("a vacationMove is counted apart from both reason buckets", async () => {
-        await seedArchive([
-          {
-            type: "task_rescheduled",
-            taskId: "t1",
-            taskName: "Dentist",
-            pushedLater: true,
-            reason: null,
-            vacationMove: true,
-          },
-        ]);
-
-        const res = await request(app).get("/insights/stats").expect(200);
-        const r = res.body.reschedules[0];
-        expect(r.vacationMoves).toBe(1);
-        expect(r.pushedLaterNoReason).toBe(0);
-        expect(r.pushedLaterWithReason).toBe(0);
-      });
-
-      test("an unflagged postpone is still unexcused procrastination", async () => {
-        await seedArchive([
-          {
-            type: "task_rescheduled",
-            taskId: "t1",
-            taskName: "Dentist",
-            pushedLater: true,
-            reason: null,
-          },
-        ]);
-
-        const res = await request(app).get("/insights/stats").expect(200);
-        expect(res.body.reschedules[0].pushedLaterNoReason).toBe(1);
-        expect(res.body.reschedules[0].vacationMoves).toBe(0);
-      });
-
-      test("a deletion made on vacation is counted but labelled", async () => {
-        await seedVacation(dayUtc(-5), dayUtc(-3));
-        await seedArchive([
-          {
-            type: "task_deleted",
-            taskName: "Dropped",
-            reason: "not needed",
-            // A deletion has no dueDate, so it is judged on when it happened.
-            at: new Date(`${dayUtc(-4)}T10:00:00Z`),
-          },
-        ]);
-
-        const res = await request(app).get("/insights/stats").expect(200);
-        expect(res.body.deletions.count).toBe(1);
-        expect(res.body.deletions.duringVacation).toBe(1);
       });
     });
 

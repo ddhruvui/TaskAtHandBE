@@ -4,7 +4,6 @@ const HabitRecord = require("../models/HabitRecord");
 const JournalPage = require("../models/JournalPage");
 const Restart = require("../models/Restart");
 const { bucket } = require("../utils/stats");
-const { isVacationEvent } = require("../utils/vacation");
 const { daysKept, longestDayRun } = require("../utils/journalHabits");
 
 /**
@@ -47,7 +46,7 @@ async function foldedMonths(vacations) {
       vacations,
     ).summary;
   }
-  return { months, raw };
+  return months;
 }
 
 /**
@@ -112,14 +111,13 @@ function mergeRows(months, field, nameField, counters) {
 
 /**
  * The payload of `GET /insights/alltime`.
- * @returns {Promise<Object>} `{ months, reasons, mostMoved, repeating, calls }`
+ * @returns {Promise<Object>} `{ months, repeating, calls }`
  */
 async function buildAllTime() {
   const Vacation = require("../models/Vacation");
-  const { Task } = require("../models/Task");
 
   const vacations = await Vacation.findAll();
-  const [{ months, raw }, pages] = await Promise.all([
+  const [months, pages] = await Promise.all([
     foldedMonths(vacations),
     erasedPages(),
   ]);
@@ -141,40 +139,6 @@ async function buildAllTime() {
   const total = (rows, field) =>
     (rows || []).reduce((sum, row) => sum + (row[field] || 0), 0);
 
-  // "Moved most often" is a decision to make, so only for tasks still open.
-  const moved = {};
-  for (const event of raw) {
-    if (event.type !== "task_rescheduled" || !event.pushedLater) continue;
-    if (isVacationEvent(event, vacations)) continue;
-    const row = bucket(moved, event.taskId, () => ({
-      taskId: event.taskId,
-      times: 0,
-      reasons: {},
-    }));
-    row.times++;
-    if (event.reason) {
-      row.reasons[event.reason] = (row.reasons[event.reason] || 0) + 1;
-    }
-  }
-  const openTasks = new Map(
-    (await Task.findUndone()).map((task) => [String(task._id), task]),
-  );
-  const mostMoved = Object.values(moved)
-    .filter((row) => row.times > 1 && openTasks.has(row.taskId))
-    .map(({ taskId, times, reasons }) => {
-      const task = openTasks.get(taskId);
-      const [reason] = Object.entries(reasons).sort((a, b) => b[1] - a[1]);
-      return {
-        taskId,
-        taskName: task.name,
-        headerId: task.headerId,
-        times,
-        reason: reason ? reason[0] : null,
-      };
-    })
-    .sort((a, b) => b.times - a.times)
-    .slice(0, 10);
-
   return {
     months: all.map((m) => ({
       month: m.month,
@@ -187,10 +151,6 @@ async function buildAllTime() {
       late: m.oneTimeTasks.late,
       callsMade: total(m.calls, "completed"),
     })),
-    reasons: mergeRows(all, "postponeReasons", "reason", ["count"]).sort(
-      (a, b) => b.count - a.count,
-    ),
-    mostMoved,
     repeating: mergeRows(all, "recurring", "taskName", [
       "scheduled",
       "completed",

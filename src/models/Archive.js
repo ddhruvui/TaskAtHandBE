@@ -9,20 +9,10 @@ const BaseModel = require("./BaseModel");
  *  - task_result:     a day_of_month / day_of_year task's outcome for one cycle
  *      { taskId, taskName, headerId, headerName, ecdType, ecdValue, dueDate,
  *        completed, doneAt }
- *  - task_completed:  a one-time (date / no-ECD) task captured before cron deletes it
+ *  - task_completed:  a finished one-time (date / no-ECD) task, captured before
+ *      the cron or the user deletes it
  *      { taskId, taskName, headerId, headerName, ecdType, plannedFor,
  *        taskCreatedAt, doneAt }
- *  - task_rescheduled: a task's ECD was changed by the user
- *      { taskId, taskName, headerId, headerName, fromEcd, toEcd, pushedLater,
- *        reason, vacationMove }  reason is the user's optional stated cause for
- *        a postpone (null when none was given); a pushedLater reschedule with no
- *        reason is an unexcused procrastination signal. `vacationMove` is set by
- *        the Vacation panel when it moves a task out of a booked trip — such a
- *        move is never procrastination, and the flag is required because a trip
- *        booked in advance is re-dated before any vacation day has arrived.
- *  - task_deleted:    an undone task the user removed, with their stated reason
- *      { taskId, taskName, headerId, headerName, ecdType, ecd, reason,
- *        taskCreatedAt }
  *  - call_result:     a call's outcome for one period, logged by cron step 8
  *      at the period boundary before the reset (dueDate = the reset day)
  *      { callId, callName, frequency, dueDate, completed, doneAt }
@@ -32,9 +22,16 @@ const BaseModel = require("./BaseModel");
  *      was (still `completed: false`), and the streak maths joins the two.
  *      { taskId, taskName, headerId, headerName, dueDate, doneAt }
  *
+ * Deleting a task or changing its date is deliberately not an event: neither
+ * says anything about how the user is doing.
+ *
  * All events additionally carry { type, at } where `at` is the insertion time.
  * dueDate / plannedFor are "YYYY-MM-DD" UTC calendar-day strings.
  */
+
+/** Event types no longer written. Old ones age out of the archive unread. */
+const RETIRED_TYPES = ["task_rescheduled", "task_deleted"];
+
 class Archive extends BaseModel {
   static collectionName = "TaskArchive";
 
@@ -207,8 +204,10 @@ class Archive extends BaseModel {
    */
   static async findByRange(from, to, type) {
     const collection = await this.getCollection();
-    const query = { at: { $gte: from, $lte: to } };
-    if (type) query.type = type;
+    const query = {
+      at: { $gte: from, $lte: to },
+      type: type || { $nin: RETIRED_TYPES },
+    };
     return collection.find(query).sort({ at: 1 }).toArray();
   }
 }

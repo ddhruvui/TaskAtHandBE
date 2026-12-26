@@ -4,7 +4,6 @@ const { bucket } = require("../utils/stats");
 const {
   isVacationDay,
   isPausedResult,
-  isVacationEvent,
   isCallPeriodExempt,
   adjustedSlippage,
   dayNumber,
@@ -29,10 +28,7 @@ const {
  *   recurring: [{ taskName, headerName, ecdType, scheduled, completed }],
  *   calls:     [{ callName, frequency, scheduled, completed }],
  *   oneTimeTasks: { completed, onTime, late },
- *   reschedules:  { total, pushedLater, pushedLaterNoReason },
- *   postponeReasons: [{ reason, count }],
- *   deletions:    { count, withReason },
- *   byHeader:  [{ headerName, completed, missed, reschedules, deleted }],
+ *   byHeader:  [{ headerName, completed, missed, paused }],
  *   firstAt, lastAt, updatedAt
  * }
  * ```
@@ -56,14 +52,6 @@ function emptySummary(month) {
     recurring: [],
     calls: [],
     oneTimeTasks: { completed: 0, onTime: 0, late: 0 },
-    reschedules: {
-      total: 0,
-      pushedLater: 0,
-      pushedLaterNoReason: 0,
-      vacationMoves: 0,
-    },
-    postponeReasons: [],
-    deletions: { count: 0, withReason: 0, duringVacation: 0 },
     byHeader: [],
     firstAt: null,
     lastAt: null,
@@ -73,9 +61,9 @@ function emptySummary(month) {
 /**
  * Fill in counters a stored summary predates.
  *
- * Months folded before vacation existed have no `vacationDays`, no
- * `reschedules.vacationMoves` and no `paused` on their habit rows, and `++` on
- * `undefined` silently writes NaN into a document that is kept forever.
+ * Months folded before vacation existed have no `vacationDays` and no `paused`
+ * on their habit rows, and `++` on `undefined` silently writes NaN into a
+ * document that is kept forever.
  * @param {Object} summary
  * @returns {Object} a new object; the input is not mutated
  */
@@ -85,8 +73,6 @@ function withDefaults(summary) {
     ...base,
     ...summary,
     oneTimeTasks: { ...base.oneTimeTasks, ...(summary.oneTimeTasks || {}) },
-    reschedules: { ...base.reschedules, ...(summary.reschedules || {}) },
-    deletions: { ...base.deletions, ...(summary.deletions || {}) },
     habits: (summary.habits || []).map((h) => ({ paused: 0, madeUp: 0, ...h })),
     recurring: (summary.recurring || []).map((r) => ({ paused: 0, ...r })),
     calls: (summary.calls || []).map((c) => ({ exempt: 0, ...c })),
@@ -125,8 +111,6 @@ function headerEntry(summary, headerName) {
       completed: 0,
       missed: 0,
       paused: 0,
-      reschedules: 0,
-      deleted: 0,
     }),
   );
 }
@@ -254,32 +238,6 @@ function foldEvents(summary, events, vacations = []) {
         else call.scheduled++;
         if (event.completed) call.completed++;
         // Calls have no header — deliberately not counted in byHeader
-        break;
-      }
-      case "task_rescheduled": {
-        next.reschedules.total++;
-        if (event.pushedLater) {
-          next.reschedules.pushedLater++;
-          // A move out of a booked trip is planning, not postponement, so it
-          // never lands in the unexcused bucket.
-          if (isVacationEvent(event, vacations)) {
-            next.reschedules.vacationMoves++;
-          } else if (!event.reason) {
-            next.reschedules.pushedLaterNoReason++;
-          } else {
-            entry(next.postponeReasons, "reason", event.reason, () => ({
-              count: 0,
-            })).count++;
-          }
-        }
-        headerEntry(next, event.headerName).reschedules++;
-        break;
-      }
-      case "task_deleted": {
-        next.deletions.count++;
-        if (event.reason) next.deletions.withReason++;
-        if (isVacationEvent(event, vacations)) next.deletions.duringVacation++;
-        headerEntry(next, event.headerName).deleted++;
         break;
       }
     }

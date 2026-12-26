@@ -87,16 +87,6 @@ function validateEcd(ecd) {
 }
 
 /**
- * True when an ECD change moves a one-time date further into the future —
- * the classic "push it to later" reschedule.
- */
-function isPushedLater(fromEcd, toEcd) {
-  if (!fromEcd || !toEcd) return false;
-  if (fromEcd.type !== "date" || toEcd.type !== "date") return false;
-  return toEcd.value > fromEcd.value; // YYYY-MM-DD compares lexicographically
-}
-
-/**
  * A todo item. Tasks are the one collection whose priorities are contiguous
  * **per header** rather than collection-wide, so they use `utils/priority`
  * directly with a `{ headerId }` scope instead of extending `OrderedModel`.
@@ -131,12 +121,6 @@ class Task extends BaseModel {
     } catch (_err) {
       return null;
     }
-  }
-
-  /** Every task still open, whatever its header or date. */
-  static async findUndone() {
-    const collection = await this.getCollection();
-    return collection.find({ done: false }).toArray();
   }
 
   /**
@@ -225,33 +209,8 @@ class Task extends BaseModel {
     if (data.name !== undefined) updates.name = data.name;
     if (data.notes !== undefined) updates.notes = data.notes;
     if (data.ecd !== undefined) {
+      // Moving a date is planning, not performance: nothing records it.
       updates.ecd = validateEcd(data.ecd);
-
-      // Archive ECD changes so reschedules (procrastination signal) are visible.
-      // A postpone (pushedLater) may carry the user's stated reason: no reason is
-      // procrastination for sure, a valid reason is a legitimate deferral (judged
-      // by the AI insights). Neither `data.reason` nor `data.vacationMove` is
-      // ever written to the task document.
-      if (JSON.stringify(updates.ecd) !== JSON.stringify(current.ecd || null)) {
-        const header = await this.getHeaderForTask(current.headerId);
-        await Archive.log({
-          type: "task_rescheduled",
-          taskId: current._id.toString(),
-          taskName: current.name,
-          headerId: current.headerId,
-          headerName: header ? header.name : null,
-          fromEcd: current.ecd || null,
-          toEcd: updates.ecd,
-          pushedLater: isPushedLater(current.ecd, updates.ecd),
-          reason: data.reason ? data.reason : null,
-          // Set by the Vacation panel when it moves a task out of a trip.
-          // A trip booked in advance is re-dated *before* it starts, so the
-          // event's own timestamp falls outside every vacation range — this
-          // flag is the only thing stopping the insights reading a planned
-          // move as procrastination. Like `reason`, never a task field.
-          vacationMove: data.vacationMove === true,
-        });
-      }
     }
 
     // Handle done toggle
@@ -297,39 +256,22 @@ class Task extends BaseModel {
   /**
    * Delete a task by id. Shifts remaining tasks in the same header to keep priorities contiguous.
    *
-   * When an **undone** task is deleted manually, a `task_deleted` archive event
-   * is logged with the user's `reason` so the AI insights can treat abandoned
-   * tasks (and why they were dropped) as a signal. Deleting a *done* task logs
-   * nothing here — it was already accomplished, and its completion is captured
-   * either by cron step 5 (one-off tasks) or by `deleteByHeader` (header
-   * cascade, see below).
-   *
-   * `noLongerRequired` marks a *valid* delete: the task simply isn't needed any
-   * more, so it is not an abandonment signal and nothing is archived. Every
-   * other delete of an undone task is archived as above.
+   * Deleting never changes how the user is doing. An undone task leaves no
+   * trace. A finished one-time task is archived as `task_completed` first, as
+   * cron step 4 would have done that night, so the work still counts.
    * @param {string} id
-   * @param {string} [reason]  Why the task was deleted (undone tasks only)
-   * @param {{ noLongerRequired?: boolean }} [options]
    * @returns {Promise<Object|null>} Deleted task or null
    */
-  static async delete(id, reason, { noLongerRequired = false } = {}) {
+  static async delete(id) {
     const collection = await this.getCollection();
     const task = await this.findById(id);
     if (!task) return null;
 
-    if (!task.done && !noLongerRequired) {
+    if (task.done && (!task.ecd || task.ecd.type === "date")) {
       const header = await this.getHeaderForTask(task.headerId);
-      await Archive.log({
-        type: "task_deleted",
-        taskId: task._id.toString(),
-        taskName: task.name,
-        headerId: task.headerId,
-        headerName: header ? header.name : null,
-        ecdType: task.ecd ? task.ecd.type : null,
-        ecd: task.ecd || null,
-        reason: reason || null,
-        taskCreatedAt: task.createdAt || null,
-      });
+      await Archive.log(
+        Archive.completionEvent(task, header ? header.name : null),
+      );
     }
 
     await this.removeById(id);
@@ -345,8 +287,7 @@ class Task extends BaseModel {
    * Delete all tasks belonging to a specific header (used on header delete).
    * Done tasks are archived as `task_completed` events first so their
    * completion history is never orphaned when the header disappears (mirrors
-   * cron step 5). Undone tasks in a cascade are not archived — a header-wide
-   * delete isn't a per-task abandonment signal.
+   * cron step 4). Undone tasks are removed without a trace, as in `delete`.
    * @param {string} headerId
    * @returns {Promise<number>} Number of tasks deleted
    */

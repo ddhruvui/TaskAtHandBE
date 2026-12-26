@@ -67,7 +67,7 @@ a project is backfilled, and a header pointing at a deleted project has its
 - `priority` is scoped per `headerId` — two tasks in different headers can share the same priority value
 - `updatedAt` must be refreshed on every write (toggling `done`, changing priority, editing any field)
 - `doneAt` records **when** a task was completed: set to the current time when `done` flips to `true`, set back to `null` when `done` flips to `false` (by the user or by a cron reset)
-- Every ECD change is logged to the `TaskArchive` collection as a `task_rescheduled` event (see Archive below)
+- Changing the ECD or deleting an undone task is **never recorded**: neither affects the stats or the AI report
 
 **Priority assignment:**
 
@@ -427,8 +427,6 @@ they tick off still counts. What changes is how the archive is *read*:
 | Missed habit day (`habit_result`) | **Paused** — out of the completion-rate denominator, out of `missedByDow`, out of `byHeader.missed`. Still breaks the streak (see below). |
 | Missed recurring cycle (`task_result`) | Paused, same as a habit. |
 | Late completion (`task_completed`) | `adjustedSlippageDays` = raw slippage minus the vacation days between `plannedFor` and `doneAt`. Every on-time/late count uses the adjusted number; the raw `slippageDays` is kept alongside. |
-| Postpone (`task_rescheduled`) | Excluded from both reason buckets and counted as `vacationMoves` when it happened during a trip **or** carries `vacationMove: true`. |
-| Deletion (`task_deleted`) | Still counted, but flagged `duringVacation` so the coach does not read a holiday clear-out as avoidance. |
 | Missed call period (`call_result`) | Exempt **only** when ≥80% of the period was vacation. A short trip does not excuse a fortnight of not ringing someone. |
 
 **Streaks restart, they do not span.** A vacation day the user did not act on
@@ -594,9 +592,7 @@ surface as a 500 instead of answering a lost make-up as a success.
 | ------------------ | --------------------- | ---------------------------------------------------------------- |
 | `habit_result`     | Cron step 0           | A `day_of_week` task's done/missed outcome for one scheduled day |
 | `task_result`      | Cron step 0           | A `day_of_month` / `day_of_year` task's outcome for one cycle    |
-| `task_completed`   | Cron step 4 · `Task.deleteByHeader` | A done task captured (with `plannedFor`, `doneAt`, `headerName`) before deletion — logged both when cron step 4 removes a completed one-off task **and** when a header delete cascades over its done tasks (any ECD type), so completion history is never orphaned |
-| `task_rescheduled` | `Task.update`         | An ECD change: `{ taskId, taskName, headerId, headerName, fromEcd, toEcd, pushedLater, reason }`. `pushedLater` is `true` when a one-time `date` moves later (a postpone). `reason` is the user's optional stated cause for the postpone (`null` when none, or when the reason was blank). A pushed-later reschedule with `reason: null` is unexcused procrastination; a valid stated reason is a legitimate deferral. The reason rides in on the `PUT /tasks/:id` body and is **never** written to the task document. |
-| `task_deleted`     | `Task.delete`         | An **undone** task deleted manually, with the user's `reason`: `{ taskId, taskName, headerId, headerName, ecdType, ecd, reason, taskCreatedAt }`. Logged only for undone tasks (done tasks log nothing) and never for a `noLongerRequired` delete (a valid delete, not an abandonment); `reason` is `null` when none is supplied. Header-cascade deletes (`Task.deleteByHeader`) do **not** log `task_deleted` for their undone tasks, but their **done** tasks are archived as `task_completed`. |
+| `task_completed`   | Cron step 4 · `Task.delete` · `Task.deleteByHeader` | A done task captured (with `plannedFor`, `doneAt`, `headerName`) before deletion — logged both when cron step 4 removes a completed one-off task **and** when a header delete cascades over its done tasks (any ECD type), and when a done one-time task is deleted by hand, so completion history is never orphaned |
 | `habit_makeup`     | `POST /tasks/:id/makeup` | The user covered a **missed** habit day with an extra session before the next scheduled day: `{ taskId, taskName, headerId, headerName, dueDate, doneAt }` (`dueDate` = the missed day). The `habit_result` for that day is left as it was (`completed: false`); the stats join the two. See "Habit make-ups" below. |
 | `call_result`      | Cron step 8           | A call's done/missed outcome for one period, logged at the period boundary before the reset: `{ callId, callName, frequency, dueDate, completed, doneAt }` (`dueDate` = the reset day; no header fields — calls have no header) |
 
@@ -672,10 +668,8 @@ name.
     { "callName": "Grandma", "frequency": "biweekly", "scheduled": 2, "completed": 1, "exempt": 0 }
   ],
   "oneTimeTasks": { "completed": 14, "onTime": 11, "late": 3 },
-  "reschedules": { "total": 5, "pushedLater": 4, "pushedLaterNoReason": 2, "vacationMoves": 1 },
-  "deletions": { "count": 2, "withReason": 1, "duringVacation": 0 },
   "byHeader": [
-    { "headerName": "Health", "completed": 19, "missed": 3, "paused": 4, "reschedules": 1, "deleted": 0 }
+    { "headerName": "Health", "completed": 19, "missed": 3, "paused": 4 }
   ],
   "firstAt": "2026-07-01T00:00:03Z",
   "lastAt": "2026-07-31T23:59:00Z",
@@ -691,8 +685,8 @@ name.
 - **Vacation rules are applied at fold time, and they have to be.** The live
   stats re-derive "was this a vacation day?" on every read, but these totals
   outlive the events they came from — once step 10 deletes the raw days,
-  nothing can re-derive them. `paused`, `exempt`, `vacationMoves`,
-  `duringVacation` and `vacationDays` are the surviving trace of a break.
+  nothing can re-derive them. `paused`, `exempt`
+  and `vacationDays` are the surviving trace of a break.
   A month folded before a vacation range is corrected keeps the old reading;
   correcting a trip more than `ARCHIVE_RETENTION_DAYS` late is not retroactive.
 - Summaries written before vacation existed are normalized on read
@@ -719,7 +713,6 @@ The `Insights` collection stores one AI coaching report per generation:
     "habitsSlipping": ["string"],
     "taskInsights": ["string"],
     "procrastinationFlags": ["string"],
-    "deletionInsights": ["string"],
     "callReminders": ["string"],
     "suggestions": ["string"]
   }
@@ -745,18 +738,10 @@ up with a `Vacations` range is expected, not a failure. On the first report
 after a trip the model is told the user has *returned from an N-day break*
 (from `vacation.justReturnedFrom`) and asked for a short restart plan rather
 than an inventory of everything that lapsed; it is also instructed never to
-read a vacation day as procrastination, and to treat `reschedules.vacationMoves`
-as planning rather than postponement.
+read a vacation day as procrastination.
 
-Manually deleting an **undone** task logs a `task_deleted` archive event with
-the user's stated `reason` — unless the user picked **No longer required**
-(`noLongerRequired: true`), a valid delete that is not archived at all. These feed insights as a `deletions` stats block
-(`{ count, withReason, recent }`, where `recent` items carry `taskName`,
-`headerName`, `ecdType`, `reason`) plus a `deleted` count in each `byHeader`
-bucket; the raw reasons ride along in the recent events. The report interprets
-them as abandoned intentions — separating healthy pruning from avoidance — in a
-required `deletionInsights` array (empty when nothing was deleted; absent from
-reports stored before the feature, so clients must tolerate its absence).
+The model is told that deleting a task and changing its date are ordinary
+planning, and never to mention, count or judge them.
 
 ---
 
@@ -807,7 +792,7 @@ of the last cron run:
   "computedAt": "ISO 8601 datetime",
   "periodDays": 28,
   "eventCount": 42,
-  "stats": "the same object GET /insights/stats returns (habits, recurringTasks, oneTimeTasks, reschedules, deletions, byHeader, calls)"
+  "stats": "the same object GET /insights/stats returns (habits, recurringTasks, oneTimeTasks, byHeader, calls)"
 }
 ```
 
@@ -829,7 +814,7 @@ carries `onVacation`, `frozenAt`, `vacationDaysInWindow` and
 completion count (permanent monthly summaries plus everything not yet folded
 into them — the two sets are disjoint, so they add without double-counting).
 
-**Also stored:** goal steps may carry `cue` and `smaller` (`[{ day, text }]`), goals `checkins` (`[{ month, answer }]`), projects `finishedAt`, vacations `packLists` and `packedAt`, and journal pages `worked` and `tomorrow` (`{ name, when }`). See `API_REFERENCE.md` for their rules. `ArchiveSummary` also counts why tasks were postponed (`reasons`).
+**Also stored:** goal steps may carry `cue` and `smaller` (`[{ day, text }]`), goals `checkins` (`[{ month, answer }]`), projects `finishedAt`, vacations `packLists` and `packedAt`, and journal pages `worked` and `tomorrow` (`{ name, when }`). See `API_REFERENCE.md` for their rules.
 
 ---
 
@@ -1072,7 +1057,7 @@ each period boundary:
 
 - Recompute the exact stats over the last 28 days of `TaskArchive` — habit
   completion rates and streaks, missed-by-weekday, on-time vs late one-time
-  tasks, reschedules, deletions, per-header rollups, per-person call results —
+  tasks, per-header rollups, per-person call results —
   and replace the single document in `InsightStats` (`computedAt` = now)
 - **Runs on every cron run, needs no `GEMINI_API_KEY`, and is not affected
   by `skipInsights`** (that flag exists to avoid the paid API call; this step
@@ -1141,7 +1126,7 @@ each period boundary:
 
 - After step 8, when `GEMINI_API_KEY` is set (and not in test mode):
   - **Once per UTC day.** The cron runs every night and the report fires with it, provided no report has been generated yet that day (so a second cron run the same day, e.g. a manual `POST /cron/run`, doesn't pay for a second call). On a day already reported on, the run records `insightGenerated: false` and `insightSkipped: "not-due"` and moves on. An on-demand `POST /insights/generate` **does** consume that day's run — a manual report at noon means the nightly run skips.
-  - Compute exact stats over the last 28 days of `TaskArchive` events (habit completion rates, streaks, missed-by-weekday, task slippage, reschedule counts, per-person call completion and miss streaks)
+  - Compute exact stats over the last 28 days of `TaskArchive` events (habit completion rates, streaks, missed-by-weekday, task slippage, per-person call completion and miss streaks)
   - Fetch the live call list and include it as `currentCalls` in the prompt payload
   - Send stats + recent events + the previous report to `gemini-3.7-flash` with a structured-output schema
   - Store the result in the `Insights` collection
@@ -1331,13 +1316,7 @@ Updates a task. Handles the following cases:
 
 Deletes a task. Shifts priorities of remaining tasks in the same header down to keep contiguous.
 
-**Request body (optional)** — a deletion `reason`. When the deleted task is **undone**, the reason is archived as a `task_deleted` event and surfaced to AI insights; clients require it for undone tasks. Deleting a *done* task ignores the reason. `noLongerRequired: true` marks a valid delete instead: no reason, nothing archived.
-
-```json
-{
-  "reason": "No longer relevant this week"
-}
-```
+No body. Nothing is recorded for an undone task; a done one-time task is archived as `task_completed` first, so it still counts.
 
 **Response `200`**
 
@@ -1346,8 +1325,6 @@ Deletes a task. Shifts priorities of remaining tasks in the same header down to 
   "deleted": "uuid"
 }
 ```
-
-**Response `400`** — `reason` is present but not a string.
 
 #### `POST /tasks/:id/makeup`
 
@@ -2060,17 +2037,15 @@ params optional (`days` defaults to 28; `type` filters by event type).
 #### `GET /insights/stats?days=28`
 
 Exact computed stats (no AI): per-habit completion rates, current/longest
-streaks, missed-by-weekday, one-time-task slippage, reschedule counts, and
-per-header rollups.
+streaks, missed-by-weekday, one-time-task slippage, and per-header rollups.
 
 Slippage is counted in **whole UTC calendar days** between the date the task
 was scheduled for (`plannedFor`) and the day it was actually completed
 (`doneAt`). Both sides are snapped to midnight UTC before subtracting, so a
 task completed at any time of day on its scheduled date scores `0` — not the
 `1` a raw timestamp subtraction would round up to for anything after 12:00
-UTC. Because a postpone rewrites `task.ecd` before the `task_completed` event
-is archived, `plannedFor` is the *postponed-to* date, so slip is measured
-against the date the task was last scheduled for, not the one it was
+UTC. `plannedFor` is the task's latest date, so moving a task is never counted
+as slip: it is measured against the date the task was last scheduled for, not the one it was
 originally created with. A null `plannedFor` (recurring or no-ECD task) yields
 `slippageDays: null` and is left out of the average.
 
@@ -2147,7 +2122,7 @@ the day current streaks count from and returns `201` with the stored restart.
 | `GET /photos`, `POST /photos`, `PUT /photos/:id`, `DELETE /photos/:id` | Dream Board pictures (deleting also deletes the file) |
 | `GET /dreams`, `POST /dreams`, `PUT /dreams/:id`, `DELETE /dreams/:id` | Things to try one day |
 | `GET /reminders`, `PUT /reminders` | The phone's three reminder times |
-| `GET /insights/alltime` | Month totals, postponing reasons, most-moved open tasks |
+| `GET /insights/alltime` | Month totals, repeating tasks and calls |
 
 ---
 

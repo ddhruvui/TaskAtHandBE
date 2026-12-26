@@ -10,7 +10,7 @@ const {
  * /archive:
  *   get:
  *     tags: [Archive]
- *     summary: Raw task-history events (habit results, completions, reschedules)
+ *     summary: Raw task-history events (habit results, completions, calls)
  *     parameters:
  *       - in: query
  *         name: days
@@ -22,7 +22,7 @@ const {
  *         name: type
  *         schema:
  *           type: string
- *           enum: [habit_result, habit_makeup, task_result, task_completed, task_rescheduled, task_deleted, call_result]
+ *           enum: [habit_result, habit_makeup, task_result, task_completed, call_result]
  *         description: Optional event type filter
  *     responses:
  *       200:
