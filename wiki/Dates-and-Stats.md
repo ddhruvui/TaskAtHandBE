@@ -81,7 +81,7 @@ per-weekday miss counts, in `computeStats`. See [Vacation](Vacation.md).
 > `headerBucket` accumulator too — do not shadow the import with a local
 > `const bucket = …` inside a `case` block, or the call above it hits the
 > temporal dead zone and the request 500s. The locals are named `header`,
-> `habit`, `recurring`, `person` and `rescheduled` for that reason.
+> `habit`, `recurring` and `person` for that reason.
 
 ## Tests
 

@@ -23,7 +23,6 @@ const {
 const {
   isVacationDay,
   isPausedResult,
-  isVacationEvent,
   isCallPeriodExempt,
   adjustedSlippage,
   activeVacation,
@@ -239,8 +238,6 @@ function computeStats(events, { vacations = [], today, streaksFrom } = {}) {
   const makeUps = {}; // habit key → Set of made-up dueDates
   const recurringTasks = {};
   const completedTasks = [];
-  const reschedulesByTask = {};
-  const deletedTasks = [];
   const byHeader = {};
   const callsByPerson = {};
 
@@ -249,8 +246,6 @@ function computeStats(events, { vacations = [], today, streaksFrom } = {}) {
       completed: 0,
       missed: 0,
       paused: 0,
-      reschedules: 0,
-      deleted: 0,
     }));
 
   for (const e of events) {
@@ -311,8 +306,8 @@ function computeStats(events, { vacations = [], today, streaksFrom } = {}) {
       }
       case "task_completed": {
         // Slip is measured in whole calendar days between the date the task
-        // was scheduled for (plannedFor — the postponed-to ECD when the user
-        // rescheduled it) and the day it was actually done. Done on the
+        // was scheduled for (plannedFor — its latest date, however often the
+        // user moved it) and the day it was actually done. Done on the
         // scheduled day = 0, whatever time of day it was ticked off; done
         // ahead of it is negative.
         const slippageDays =
@@ -362,57 +357,6 @@ function computeStats(events, { vacations = [], today, streaksFrom } = {}) {
             isCallPeriodExempt(e.dueDate, e.frequency, vacations),
         });
         // Calls have no header — deliberately not counted in byHeader
-        break;
-      }
-      case "task_rescheduled": {
-        const rescheduled = bucket(
-          reschedulesByTask,
-          e.taskId || e.taskName,
-          () => ({
-            taskName: e.taskName,
-            headerName: e.headerName,
-            total: 0,
-            pushedLater: 0,
-            // Postpones split by whether the user justified them: no-reason
-            // pushes are unexcused procrastination, reasons are for the AI to judge.
-            pushedLaterWithReason: 0,
-            pushedLaterNoReason: 0,
-            // ...and a third bucket that is neither: moves made because of a
-            // vacation. Counted separately so they never reach the AI as
-            // avoidance, which is the whole point of the Vacation panel's
-            // re-date flow.
-            vacationMoves: 0,
-            reasons: [],
-          }),
-        );
-        rescheduled.taskName = e.taskName;
-        rescheduled.total++;
-        if (e.pushedLater) {
-          rescheduled.pushedLater++;
-          if (isVacationEvent(e, vacations)) {
-            rescheduled.vacationMoves++;
-          } else if (e.reason) {
-            rescheduled.pushedLaterWithReason++;
-            rescheduled.reasons.push(e.reason);
-          } else {
-            rescheduled.pushedLaterNoReason++;
-          }
-        }
-        headerBucket(e.headerName).reschedules++;
-        break;
-      }
-      case "task_deleted": {
-        deletedTasks.push({
-          taskName: e.taskName,
-          headerName: e.headerName || null,
-          ecdType: e.ecdType || null,
-          reason: e.reason || null,
-          // Still counted — dropping an intention is a real event — but
-          // labelled, so the coach does not read a holiday clear-out as
-          // avoidance.
-          duringVacation: isVacationEvent(e, vacations),
-        });
-        headerBucket(e.headerName).deleted++;
         break;
       }
     }
@@ -518,15 +462,6 @@ function computeStats(events, { vacations = [], today, streaksFrom } = {}) {
       avgSlippageDays: average(lateness),
       recent: completedTasks.slice(-20),
     },
-    reschedules: Object.values(reschedulesByTask).sort(
-      (a, b) => b.total - a.total,
-    ),
-    deletions: {
-      count: deletedTasks.length,
-      withReason: countWhere(deletedTasks, (d) => d.reason),
-      duringVacation: countWhere(deletedTasks, (d) => d.duringVacation),
-      recent: deletedTasks.slice(-20),
-    },
     byHeader,
     calls: callStats,
   };
@@ -563,13 +498,7 @@ const REPORT_SCHEMA = {
       type: "array",
       items: { type: "string" },
       description:
-        "Tasks showing avoidance (repeated reschedules, chronic misses) and the likely cause. Weigh postpone reasons: a pushed-later reschedule with no stated reason is procrastination, while a genuinely valid reason (blocked/dependency, illness, a real emergency) is a legitimate deferral — don't flag it.",
-    },
-    deletionInsights: {
-      type: "array",
-      items: { type: "string" },
-      description:
-        "Patterns among tasks the user manually deleted while still undone, read through their stated reasons: recurring abandonment, over-committing, scope-cutting, or headers where tasks are frequently dropped. Distinguish healthy pruning (genuinely no longer needed) from avoidance (too big, ran out of time, kept putting off). Empty array if no tasks were deleted this period.",
+        "Tasks showing avoidance (chronic misses, finished well past their date) and the likely cause. Never based on a task being deleted or its date being changed.",
     },
     callReminders: {
       type: "array",
@@ -590,7 +519,6 @@ const REPORT_SCHEMA = {
     "habitsSlipping",
     "taskInsights",
     "procrastinationFlags",
-    "deletionInsights",
     "callReminders",
     "suggestions",
   ],
@@ -605,18 +533,15 @@ Definitions:
 - Everything else (one-time dated tasks, day_of_month, day_of_year) are "tasks".
 - A one-time task finished **on or before** the date it was planned for is ON TIME — a success. precomputedStats.oneTimeTasks gives onTimeCount, lateCount and avgSlippageDays (days late, where early and on-the-day completions count as 0), and each entry in .recent carries slippageDays (negative = finished early) plus onTime. Only slippageDays > 0 is slippage: never describe a 0 or negative slippageDays as a slip, a delay or a problem, and don't ask the user to fix it. Credit early and on-the-day completions where the data shows them.
 - "Calls" are people the user must phone on a cadence: "biweekly" means twice a month (periods 1st–14th and 15th–month-end), "monthly" means once a month. The called checkmark resets at each period boundary; a call_result with completed=false means that person was NOT called that period. currentCalls shows the live status for the current period.
-- A reschedule that pushes a date later (a "postpone") is a procrastination signal, especially when repeated on the same task. When the user postpones they may attach a reason: for each rescheduled task, precomputedStats.reschedules gives pushedLater, pushedLaterNoReason, pushedLaterWithReason and the stated reasons[]. A pushed-later reschedule with NO reason is procrastination for sure. One WITH a reason must be judged: accept genuinely valid causes (blocked by a dependency, illness, a real higher-priority emergency, plans changed for a legitimate reason) as legitimate deferrals and do NOT flag them; treat weak excuses ("didn't feel like it", "too big", "ran out of time", "kept putting it off") as avoidance, same as an unexcused postpone.
-- A "vacation" is a period the user booked off, inclusive of both its first and last day. Vacation changes how days are READ, not what happened. precomputedStats.vacation gives the current status and how many vacation days fall inside the window; individual entries carry their own markers (habit recentResults[].vacation, calls recentResults[].exempt, reschedules vacationMoves, deletions duringVacation).
-- A "deletion" (task_deleted event) is a task the user removed *while it was still not done*, each carrying the user's stated reason. It represents an abandoned intention, not a completed one — treat the reason as the primary signal for WHY it was dropped. precomputedStats.deletions has the counts; the reasons live on the raw task_deleted events and byHeader.deleted counts them per header.
+- Deleting a task and changing a task's date are ordinary planning. Neither is recorded, and neither says anything about how the user is doing. NEVER mention, count, infer or judge a deletion or a date change — not from a task missing since the previous report, and not from anything the previous report said about one.
+- A "vacation" is a period the user booked off, inclusive of both its first and last day. Vacation changes how days are READ, not what happened. precomputedStats.vacation gives the current status and how many vacation days fall inside the window; individual entries carry their own markers (habit recentResults[].vacation, calls recentResults[].exempt).
 
 Rules:
 - All numbers you cite must come from the provided precomputed stats — never recount from raw events. Use raw events only for patterns and context.
 - Be direct and specific: name the task, the day pattern, the number. No generic advice ("try to be more consistent") — every suggestion must name a concrete task and a concrete change.
 - The user's goal is to stop procrastinating. Diagnose WHY a task is slipping (too big, wrong day, wrong header, competing habits) and prescribe the smallest change that would fix it.
-- For deletions: read each reason and separate healthy pruning ("no longer needed", "duplicate", priorities genuinely changed) from avoidance ("too big", "ran out of time", "kept putting it off"). Name the task and quote/paraphrase its reason. Flag repeat abandonment of the same intention or a header where tasks are frequently dropped. If there were no deletions, return an empty deletionInsights array.
-- For postpones (pushed-later reschedules): call out tasks with pushedLaterNoReason > 0 as unexcused procrastination by name and count. vacationMoves are excluded from both reason buckets and must never be treated as postponement. For pushedLaterWithReason, quote/paraphrase the stated reason and say whether you accept it as valid (and therefore don't count it against the user) or read it as an excuse. Repeated no-reason postpones of the same task are a strong avoidance signal.
 - This report is generated **daily**, so the previous report (when present) is usually about a day old and its suggestions have had roughly one day to land. Judge them on that horizon: one day is enough to see whether a specific task got done, not enough to call a habit fixed or a pattern broken.
-- The analysis window is much longer than the gap between reports, so consecutive reports see nearly the same data. Lead with what actually CHANGED since the previous report — a habit completed or missed yesterday, a task finished or postponed — rather than restating standing totals. If nothing meaningful changed, say so plainly in one line instead of padding.
+- The analysis window is much longer than the gap between reports, so consecutive reports see nearly the same data. Lead with what actually CHANGED since the previous report — a habit completed or missed yesterday, a task finished — rather than restating standing totals. If nothing meaningful changed, say so plainly in one line instead of padding.
 - If a previous report is provided, follow up on its suggestions: acknowledge what improved, call out ignored suggestions (advice ignored day after day is itself an avoidance signal), and don't repeat advice verbatim.
 - With sparse data (first days of tracking), say so honestly and limit conclusions to what the data supports.
 - For calls: flag people not yet called as their period end approaches (biweekly periods end on the 14th and the last day of the month; monthly on the last day), and call out repeat misses across periods by name. If there are no calls set up, return an empty callReminders array.
@@ -625,8 +550,6 @@ Vacation rules (these override the procrastination rules above):
 - NEVER describe anything that happened on a vacation day as procrastination, avoidance, slipping, a miss, or a lapse. The user booked that time off; not working was the plan.
 - A habit's paused days are already out of its completion rate and out of missedByDow, and its slippage figures are already vacation-adjusted. Cite the numbers as given — do not "correct" them back, and do not editorialise about the gap.
 - A habit's streak restarts after a break by design. Say so neutrally if you mention it ("the streak restarted after your break"), never as a setback or something to feel bad about.
-- reschedules.vacationMoves are tasks moved out of a booked trip. They are planning, not postponement — never count them against the user and never include them in procrastinationFlags.
-- deletions marked duringVacation may be mentioned, but never read as avoidance.
 - calls with exemptPeriods had a period almost entirely swallowed by a trip; those periods do not count as misses. Periods only partly covered DO still count — a short trip is not a reason to skip ringing someone.
 - When precomputedStats.vacation.justReturnedFrom is present, the user has just come back from a break of that many days. Open by acknowledging it in one short sentence, then give a RESTART plan: pick the one or two things most worth resuming first and say how to restart them small. Do NOT inventory everything that lapsed, do not judge the break, and do not evaluate whether the previous report's suggestions were followed — they were given before or during a holiday and have not had a fair run.
 - When vacation.frozenAt is set the numbers are as of that day, not today.
@@ -762,7 +685,7 @@ async function buildStats({ periodDays = DEFAULT_PERIOD_DAYS } = {}) {
 
 /**
  * Recompute the exact archive stats (streaks, completion rates, on-time
- * counts, reschedules, calls) and store them as the current snapshot.
+ * counts, calls) and store them as the current snapshot.
  *
  * Pure arithmetic over `TaskArchive` — no model call, no API key — so the
  * cron runs it every night, alongside the AI report but independent of it. `GET /insights/stats` still computes live on request; this is the

@@ -42,37 +42,21 @@ What changes is how the archive is **read**. Two things follow from that:
 | `isCallPeriodExempt(dueDate, frequency, vacations)` | the 80% rule |
 | `eventDay(event)` | which calendar day an event is judged on |
 | `isPausedResult(event, vacations)` | a scheduled day that passed while away and was not done |
-| `isVacationEvent(event, vacations)` | a postpone or deletion under vacation cover |
 | `adjustedSlippage(plannedFor, doneDay, raw, vacations)` | lateness minus the days away |
 
-## The six signals
+## The signals
 
 | Signal | Rule |
 | --- | --- |
 | Missed habit / recurring day | **Paused** — leaves the completion-rate denominator, `missedByDow` and `byHeader.missed` |
 | Late completion | `adjustedSlippage`: raw slippage minus the vacation days between `plannedFor` and `doneAt` |
-| Postpone | `vacationMoves`, excluded from both reason buckets |
-| Deletion | Counted, flagged `duringVacation` |
 | Missed call period | Exempt only at ≥80% overlap |
 
 ### Why `eventDay` exists
 
 Not every event has a `dueDate`. Habit, task and call results do; a
-`task_completed` is judged on the day it was finished; a `task_rescheduled` or
-`task_deleted` only knows *when it happened*. Getting this wrong is the
-difference between forgiving a postpone made on holiday and flagging it.
-
-### Why `vacationMove` is an explicit flag
-
-A trip booked in advance is re-dated **before it starts**, so the reschedule's
-own timestamp falls outside every range. Timestamp inference alone would log
-the Vacation panel's own re-dating as unexcused procrastination — the exact
-opposite of the point. `isVacationEvent` therefore accepts either the flag or
-the timestamp.
-
-It is a separate boolean rather than a canned `reason` string on purpose: the
-coach prompt is instructed to *judge* reasons and weigh weak excuses, and a
-vacation move should never enter that judgement.
+`task_completed` is judged on the day it was finished, and anything else falls
+back to when it was written.
 
 ### Why calls get a different rule
 
@@ -133,8 +117,8 @@ One consequence to accept: correcting a vacation range more than
 `ARCHIVE_RETENTION_DAYS` after the fact does not revise an already-folded
 month. See [Archive retention](Archive-Retention.md).
 
-> **Legacy summaries.** Months folded before vacation existed have no `paused`,
-> `vacationMoves` or `vacationDays`, and `++` on `undefined` writes `NaN` into
+> **Legacy summaries.** Months folded before vacation existed have no `paused`
+> or `vacationDays`, and `++` on `undefined` writes `NaN` into
 > a permanent document. `ArchiveSummary.withDefaults` normalizes on read;
 > `forMonth` and `foldEvents` both go through it.
 

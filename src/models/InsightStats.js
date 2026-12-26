@@ -2,7 +2,7 @@ const BaseModel = require("./BaseModel");
 
 /**
  * The nightly snapshot of exact archive stats — habit streaks and completion
- * rates, on-time vs late tasks, reschedules, per-header rollups, calls.
+ * rates, on-time vs late tasks, per-header rollups, calls.
  *
  * This is the AI-free half of insights: the cron refreshes it every night so
  * streaks stay current, while the coaching narrative in `Insights` is only

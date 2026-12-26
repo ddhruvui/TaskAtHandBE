@@ -12,7 +12,6 @@ const {
   ValidationError,
   requiredString,
   optionalString,
-  optionalText,
   optionalBoolean,
   optionalPriority,
   optionalDateString,
@@ -92,28 +91,14 @@ const updateTask = route(
       name: optionalString(req.body.name, "Task name"),
       done: optionalBoolean(req.body.done, "done"),
       priority: optionalPriority(req.body.priority),
-      reason: optionalText(req.body.reason, "reason"),
-      vacationMove: optionalBoolean(req.body.vacationMove, "vacationMove"),
       notes,
       ecd,
     });
 
-    // journalDate rides along too: the client's local day, naming the journal
+    // journalDate is not a task field: the client's local day, naming the journal
     // page a habit ticked done is captured on. Never stored on the task.
     const journalDate = optionalDateString(req.body.journalDate, "journalDate");
     const before = updates.done === true ? await Task.findById(req.params.id).catch(() => null) : null;
-
-    // reason is not a task field: it rides along only to annotate the
-    // task_rescheduled archive event when an ECD change is a postpone.
-    if (updates.reason !== undefined) {
-      const trimmed = updates.reason.trim();
-      if (trimmed === "") delete updates.reason;
-      else updates.reason = trimmed;
-    }
-
-    // vacationMove rides along the same way — set by the Vacation panel when
-    // it moves a task out of a booked trip, so the resulting postpone is
-    // never read as procrastination. Also never stored on the task.
 
     const updated = await Task.update(req.params.id, updates);
     requireFound(updated, "Task not found");
@@ -132,25 +117,12 @@ const updateTask = route(
 /**
  * DELETE /tasks/:id
  * Deletes a task and reorders remaining tasks in the same header.
- * `noLongerRequired: true` is a valid delete — nothing is archived.
  */
 const deleteTask = route(
   { action: "deleting task", failure: "Failed to delete task" },
   async (req, res) => {
     const { id } = req.params;
-    const body = req.body || {};
-    const reason = optionalText(body.reason, "reason");
-    const noLongerRequired = optionalBoolean(
-      body.noLongerRequired,
-      "noLongerRequired",
-    );
-
-    requireFound(
-      await Task.delete(id, reason ? reason.trim() : undefined, {
-        noLongerRequired: noLongerRequired === true,
-      }),
-      "Task not found",
-    );
+    requireFound(await Task.delete(id), "Task not found");
     res.json({ deleted: id });
   },
 );

@@ -789,30 +789,6 @@ const options = {
                 },
               },
             },
-            reasons: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  reason: { type: "string" },
-                  count: { type: "integer" },
-                },
-              },
-            },
-            mostMoved: {
-              type: "array",
-              description: "Open tasks postponed more than once in the raw archive",
-              items: {
-                type: "object",
-                properties: {
-                  taskId: { type: "string" },
-                  taskName: { type: "string" },
-                  headerId: { type: "string" },
-                  times: { type: "integer" },
-                  reason: { type: "string", nullable: true },
-                },
-              },
-            },
             repeating: {
               type: "array",
               items: {
@@ -912,21 +888,6 @@ const options = {
                 late: { type: "integer", example: 3 },
               },
             },
-            reschedules: {
-              type: "object",
-              properties: {
-                total: { type: "integer", example: 5 },
-                pushedLater: { type: "integer", example: 4 },
-                pushedLaterNoReason: { type: "integer", example: 2 },
-              },
-            },
-            deletions: {
-              type: "object",
-              properties: {
-                count: { type: "integer", example: 2 },
-                withReason: { type: "integer", example: 1 },
-              },
-            },
             byHeader: {
               type: "array",
               items: {
@@ -935,8 +896,6 @@ const options = {
                   headerName: { type: "string", example: "Health" },
                   completed: { type: "integer", example: 19 },
                   missed: { type: "integer", example: 3 },
-                  reschedules: { type: "integer", example: 1 },
-                  deleted: { type: "integer", example: 0 },
                 },
               },
             },

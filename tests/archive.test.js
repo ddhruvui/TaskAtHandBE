@@ -259,310 +259,140 @@ describe("TaskArchive event log", () => {
       await request(app).delete(`/headers/${h._id}`).expect(200);
 
       const completed = await getArchiveEvents({ type: "task_completed" });
-      const deleted = await getArchiveEvents({ type: "task_deleted" });
       expect(completed).toHaveLength(0);
-      expect(deleted).toHaveLength(0);
     });
   });
 
-  describe("task_rescheduled — logged on ECD change via PUT /tasks/:id", () => {
-    test("logs fromEcd/toEcd with pushedLater=true when a date moves later", async () => {
+  describe("Changing a date — never recorded", () => {
+    async function datedTask() {
       const h = await createHeader("Work");
-      const t = await createTask({
-        name: "Procrastinated",
+      return createTask({
+        name: "Dentist",
         headerId: h._id,
         ecd: { type: "date", value: "2026-07-20" },
       });
+    }
 
-      await request(app)
+    test.each([
+      ["later", { type: "date", value: "2026-07-25" }],
+      ["earlier", { type: "date", value: "2026-07-15" }],
+      ["to a repeating schedule", { type: "day_of_week", value: ["Mon"] }],
+      ["to no date", null],
+    ])("moving a task %s logs nothing", async (_how, ecd) => {
+      const t = await datedTask();
+
+      const res = await request(app)
         .put(`/tasks/${t._id}`)
-        .send({ ecd: { type: "date", value: "2026-07-25" } })
+        .send({ ecd })
         .expect(200);
 
-      const events = await getArchiveEvents({ type: "task_rescheduled" });
-      expect(events).toHaveLength(1);
-      const e = events[0];
-      expect(e.taskId).toBe(t._id);
-      expect(e.headerName).toBe("Work");
-      expect(e.fromEcd).toEqual({ type: "date", value: "2026-07-20" });
-      expect(e.toEcd).toEqual({ type: "date", value: "2026-07-25" });
-      expect(e.pushedLater).toBe(true);
+      expect(res.body.ecd).toEqual(ecd);
+      expect(await getArchiveEvents()).toHaveLength(0);
     });
 
-    test("pushedLater=false when a date moves earlier", async () => {
-      const h = await createHeader("Work");
-      const t = await createTask({
-        name: "Moved up",
-        headerId: h._id,
-        ecd: { type: "date", value: "2026-07-20" },
-      });
-
-      await request(app)
-        .put(`/tasks/${t._id}`)
-        .send({ ecd: { type: "date", value: "2026-07-15" } })
-        .expect(200);
-
-      const events = await getArchiveEvents({ type: "task_rescheduled" });
-      expect(events).toHaveLength(1);
-      expect(events[0].pushedLater).toBe(false);
-    });
-
-    test("pushedLater=false when the ECD type changes away from date", async () => {
-      const h = await createHeader("Work");
-      const t = await createTask({
-        name: "Now recurring",
-        headerId: h._id,
-        ecd: { type: "date", value: "2026-07-20" },
-      });
-
-      await request(app)
-        .put(`/tasks/${t._id}`)
-        .send({ ecd: { type: "day_of_week", value: ["Mon"] } })
-        .expect(200);
-
-      const events = await getArchiveEvents({ type: "task_rescheduled" });
-      expect(events).toHaveLength(1);
-      expect(events[0].pushedLater).toBe(false);
-      expect(events[0].toEcd).toEqual({ type: "day_of_week", value: ["Mon"] });
-    });
-
-    test("does not log when the ECD is unchanged", async () => {
-      const h = await createHeader("Work");
-      const t = await createTask({
-        name: "Unchanged",
-        headerId: h._id,
-        ecd: { type: "date", value: "2026-07-20" },
-      });
-
-      await request(app)
-        .put(`/tasks/${t._id}`)
-        .send({ ecd: { type: "date", value: "2026-07-20" } })
-        .expect(200);
-
-      const events = await getArchiveEvents({ type: "task_rescheduled" });
-      expect(events).toHaveLength(0);
-    });
-
-    test("stores the trimmed postpone reason on the event", async () => {
-      const h = await createHeader("Work");
-      const t = await createTask({
-        name: "Blocked",
-        headerId: h._id,
-        ecd: { type: "date", value: "2026-07-20" },
-      });
-
-      await request(app)
-        .put(`/tasks/${t._id}`)
-        .send({
-          ecd: { type: "date", value: "2026-07-25" },
-          reason: "  waiting on the vendor  ",
-        })
-        .expect(200);
-
-      const events = await getArchiveEvents({ type: "task_rescheduled" });
-      expect(events).toHaveLength(1);
-      expect(events[0].pushedLater).toBe(true);
-      expect(events[0].reason).toBe("waiting on the vendor");
-    });
-
-    test("stores reason=null when a postpone has no reason", async () => {
-      const h = await createHeader("Work");
-      const t = await createTask({
-        name: "Silent postpone",
-        headerId: h._id,
-        ecd: { type: "date", value: "2026-07-20" },
-      });
-
-      await request(app)
-        .put(`/tasks/${t._id}`)
-        .send({ ecd: { type: "date", value: "2026-07-25" } })
-        .expect(200);
-
-      const events = await getArchiveEvents({ type: "task_rescheduled" });
-      expect(events).toHaveLength(1);
-      expect(events[0].reason).toBeNull();
-    });
-
-    test("treats a blank/whitespace reason as no reason", async () => {
-      const h = await createHeader("Work");
-      const t = await createTask({
-        name: "Whitespace reason",
-        headerId: h._id,
-        ecd: { type: "date", value: "2026-07-20" },
-      });
-
-      await request(app)
-        .put(`/tasks/${t._id}`)
-        .send({ ecd: { type: "date", value: "2026-07-25" }, reason: "   " })
-        .expect(200);
-
-      const events = await getArchiveEvents({ type: "task_rescheduled" });
-      expect(events).toHaveLength(1);
-      expect(events[0].reason).toBeNull();
-    });
-
-    test("rejects a non-string reason with 400 and logs nothing", async () => {
-      const h = await createHeader("Work");
-      const t = await createTask({
-        name: "Bad reason",
-        headerId: h._id,
-        ecd: { type: "date", value: "2026-07-20" },
-      });
-
-      await request(app)
-        .put(`/tasks/${t._id}`)
-        .send({ ecd: { type: "date", value: "2026-07-25" }, reason: 42 })
-        .expect(400);
-
-      const events = await getArchiveEvents({ type: "task_rescheduled" });
-      expect(events).toHaveLength(0);
-    });
-
-    test("does not persist reason onto the task document", async () => {
-      const h = await createHeader("Work");
-      const t = await createTask({
-        name: "No leak",
-        headerId: h._id,
-        ecd: { type: "date", value: "2026-07-20" },
-      });
+    test("ignores the reason and vacationMove an older app still sends", async () => {
+      const t = await datedTask();
 
       const res = await request(app)
         .put(`/tasks/${t._id}`)
         .send({
           ecd: { type: "date", value: "2026-07-25" },
-          reason: "should not be stored on the task",
+          reason: "waiting on the vendor",
+          vacationMove: true,
         })
         .expect(200);
 
       expect(res.body.reason).toBeUndefined();
+      expect(res.body.vacationMove).toBeUndefined();
+      expect(await getArchiveEvents()).toHaveLength(0);
+    });
+
+    test("a moved task is on time when finished by its new date", async () => {
+      const today = new Date().toISOString().slice(0, 10);
+      const t = await datedTask(); // planned for a day long gone
+      await request(app)
+        .put(`/tasks/${t._id}`)
+        .send({ ecd: { type: "date", value: today } })
+        .expect(200);
+      await request(app).put(`/tasks/${t._id}`).send({ done: true }).expect(200);
+
+      await runCron();
+
+      const { body } = await request(app).get("/insights/stats").expect(200);
+      expect(body.oneTimeTasks).toMatchObject({
+        completedCount: 1,
+        onTimeCount: 1,
+        lateCount: 0,
+      });
     });
   });
 
-  describe("task_deleted — logged on manual delete of an undone task", () => {
-    test("logs a task_deleted event with the reason for an undone task", async () => {
+  describe("Deleting a task — never counts against the user", () => {
+    test("an undone task leaves no trace", async () => {
       const h = await createHeader("Work");
       const t = await createTask({
-        name: "Abandoned",
+        name: "Dropped",
         headerId: h._id,
         ecd: { type: "date", value: "2026-07-20" },
       });
 
-      const res = await request(app)
-        .delete(`/tasks/${t._id}`)
-        .send({ reason: "No longer relevant this week" })
-        .expect(200);
+      const res = await request(app).delete(`/tasks/${t._id}`).expect(200);
+
       expect(res.body).toEqual({ deleted: t._id });
-
-      const events = await getArchiveEvents({ type: "task_deleted" });
-      expect(events).toHaveLength(1);
-      const e = events[0];
-      expect(e.taskId).toBe(t._id);
-      expect(e.taskName).toBe("Abandoned");
-      expect(e.headerName).toBe("Work");
-      expect(e.ecdType).toBe("date");
-      expect(e.ecd).toEqual({ type: "date", value: "2026-07-20" });
-      expect(e.reason).toBe("No longer relevant this week");
-    });
-
-    test("trims the reason before storing it", async () => {
-      const h = await createHeader("Work");
-      const t = await createTask({ name: "Trim me", headerId: h._id });
-
-      await request(app)
-        .delete(`/tasks/${t._id}`)
-        .send({ reason: "  too big  " })
-        .expect(200);
-
-      const events = await getArchiveEvents({ type: "task_deleted" });
-      expect(events).toHaveLength(1);
-      expect(events[0].reason).toBe("too big");
-      expect(events[0].ecdType).toBeNull();
-    });
-
-    test("logs task_deleted with reason=null when no reason is provided", async () => {
-      const h = await createHeader("Work");
-      const t = await createTask({ name: "No reason", headerId: h._id });
-
-      await request(app).delete(`/tasks/${t._id}`).expect(200);
-
-      const events = await getArchiveEvents({ type: "task_deleted" });
-      expect(events).toHaveLength(1);
-      expect(events[0].reason).toBeNull();
-    });
-
-    test("does NOT log task_deleted when a done task is deleted", async () => {
-      const h = await createHeader("Work");
-      const t = await createTask({ name: "Finished", headerId: h._id });
-      await request(app)
-        .put(`/tasks/${t._id}`)
-        .send({ done: true })
-        .expect(200);
-
-      await request(app)
-        .delete(`/tasks/${t._id}`)
-        .send({ reason: "ignored for done tasks" })
-        .expect(200);
-
-      const events = await getArchiveEvents({ type: "task_deleted" });
-      expect(events).toHaveLength(0);
-    });
-
-    test("does NOT log task_deleted when the task is no longer required", async () => {
-      const h = await createHeader("Work");
-      const t = await createTask({ name: "Not needed", headerId: h._id });
-
-      const res = await request(app)
-        .delete(`/tasks/${t._id}`)
-        .send({ noLongerRequired: true })
-        .expect(200);
-      expect(res.body).toEqual({ deleted: t._id });
-
-      const events = await getArchiveEvents({ type: "task_deleted" });
-      expect(events).toHaveLength(0);
+      expect(await getArchiveEvents()).toHaveLength(0);
       const left = await request(app).get(`/tasks?headerId=${h._id}`);
-      expect(left.body.map((x) => x._id)).not.toContain(t._id);
+      expect(left.body).toEqual([]);
     });
 
-    test("still logs task_deleted when noLongerRequired is false", async () => {
+    test.each([
+      [{ reason: "Removed from long term project" }],
+      [{ noLongerRequired: true }],
+      [{ noLongerRequired: "yes" }],
+    ])("ignores the body an older app still sends: %j", async (body) => {
       const h = await createHeader("Work");
       const t = await createTask({ name: "Dropped", headerId: h._id });
 
-      await request(app)
-        .delete(`/tasks/${t._id}`)
-        .send({ reason: "too big", noLongerRequired: false })
-        .expect(200);
+      await request(app).delete(`/tasks/${t._id}`).send(body).expect(200);
 
-      const events = await getArchiveEvents({ type: "task_deleted" });
+      expect(await getArchiveEvents()).toHaveLength(0);
+    });
+
+    test("a finished one-time task still counts as done", async () => {
+      const h = await createHeader("Work");
+      const t = await createTask({
+        name: "Finished",
+        headerId: h._id,
+        ecd: { type: "date", value: "2026-07-20" },
+      });
+      await request(app).put(`/tasks/${t._id}`).send({ done: true }).expect(200);
+
+      await request(app).delete(`/tasks/${t._id}`).expect(200);
+      await runCron(); // nothing left for the cron to archive a second time
+
+      const events = await getArchiveEvents();
       expect(events).toHaveLength(1);
-      expect(events[0].reason).toBe("too big");
+      expect(events[0]).toMatchObject({
+        type: "task_completed",
+        taskId: t._id,
+        taskName: "Finished",
+        headerName: "Work",
+        plannedFor: "2026-07-20",
+      });
+      expect(events[0].doneAt).toBeTruthy();
     });
 
-    test("rejects a non-boolean noLongerRequired with 400 and keeps the task", async () => {
-      const h = await createHeader("Work");
-      const t = await createTask({ name: "Bad flag", headerId: h._id });
+    test("a ticked repeating task is not archived as a one-time one", async () => {
+      const h = await createHeader("Health");
+      const t = await createTask({
+        name: "Meditate",
+        headerId: h._id,
+        ecd: { type: "day_of_week", value: ["Sat"] },
+      });
+      await request(app).put(`/tasks/${t._id}`).send({ done: true }).expect(200);
 
-      await request(app)
-        .delete(`/tasks/${t._id}`)
-        .send({ noLongerRequired: "yes" })
-        .expect(400);
+      await request(app).delete(`/tasks/${t._id}`).expect(200);
 
-      const events = await getArchiveEvents({ type: "task_deleted" });
-      expect(events).toHaveLength(0);
-      const left = await request(app).get(`/tasks?headerId=${h._id}`);
-      expect(left.body.map((x) => x._id)).toContain(t._id);
-    });
-
-    test("rejects a non-string reason with 400", async () => {
-      const h = await createHeader("Work");
-      const t = await createTask({ name: "Bad reason", headerId: h._id });
-
-      await request(app)
-        .delete(`/tasks/${t._id}`)
-        .send({ reason: { not: "a string" } })
-        .expect(400);
-
-      const events = await getArchiveEvents({ type: "task_deleted" });
-      expect(events).toHaveLength(0);
+      expect(await getArchiveEvents()).toHaveLength(0);
     });
   });
 
@@ -726,23 +556,6 @@ describe("TaskArchive event log", () => {
       expect(habit.paused).toBe(0);
     });
 
-    test("folds a vacationMove apart from the unexcused postpone count", async () => {
-      await seedAged(40, {
-        type: "task_rescheduled",
-        taskName: "Dentist",
-        headerName: "Health",
-        pushedLater: true,
-        reason: null,
-        vacationMove: true,
-      });
-
-      await prune();
-
-      const [summary] = await summaries();
-      expect(summary.reschedules.vacationMoves).toBe(1);
-      expect(summary.reschedules.pushedLaterNoReason).toBe(0);
-    });
-
     test("folds on-time using vacation-adjusted slippage", async () => {
       // Planned 4 days before the trip's last day, finished the day after it
       // ended: every day between was vacation, so it is on time, not late.
@@ -767,7 +580,7 @@ describe("TaskArchive event log", () => {
     test("a summary written before vacation existed gains the counters safely", async () => {
       const db = await getDatabase();
       const day = agedDay(40);
-      // A legacy document: no vacationDays, no paused, no vacationMoves.
+      // A legacy document: no vacationDays, no paused.
       await db.collection("ArchiveSummary-Test").insertOne({
         month: day.slice(0, 7),
         days: ["1999-01-01"],
@@ -776,8 +589,6 @@ describe("TaskArchive event log", () => {
         recurring: [],
         calls: [],
         oneTimeTasks: { completed: 0, onTime: 0, late: 0 },
-        reschedules: { total: 0, pushedLater: 0, pushedLaterNoReason: 0 },
-        deletions: { count: 0, withReason: 0 },
         byHeader: [],
         firstAt: null,
         lastAt: null,
@@ -893,6 +704,7 @@ describe("TaskArchive event log", () => {
         taskName: "Meditate",
         completed: false,
       });
+      // Written by an older version: no longer means anything
       await seedAged(42, {
         type: "task_rescheduled",
         taskName: "Gym",
@@ -903,21 +715,10 @@ describe("TaskArchive event log", () => {
 
       const [stored] = await summaries();
       expect(stored.habits[0]).toMatchObject({ scheduled: 2, completed: 1 });
-      expect(stored.reschedules).toEqual({
-        total: 1,
-        pushedLater: 1,
-        pushedLaterNoReason: 1,
-        vacationMoves: 0,
-      });
+      expect(stored).not.toHaveProperty("reschedules");
+      expect(stored).not.toHaveProperty("deletions");
       expect(stored.byHeader).toEqual([
-        {
-          headerName: "Health",
-          completed: 1,
-          missed: 1,
-          paused: 0,
-          reschedules: 1,
-          deleted: 0,
-        },
+        { headerName: "Health", completed: 1, missed: 1, paused: 0 },
       ]);
     });
 

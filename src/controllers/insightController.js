@@ -70,8 +70,8 @@ const getArchiveSummary = route(
 
 /**
  * GET /insights/stats?days=28
- * Exact computed stats (no AI): habit rates, streaks, slippage, reschedules,
- * plus each habit's all-time completion count.
+ * Exact computed stats (no AI): habit rates, streaks, slippage, plus each
+ * habit's all-time completion count.
  *
  * Vacation-aware: days inside a booked range are paused rather than missed,
  * and while the user is away the whole payload freezes at the day before they
@@ -86,9 +86,8 @@ const getStats = route(
 
 /**
  * GET /insights/alltime
- * The totals that never go back to zero: month by month, why things were
- * postponed, what keeps being moved, repeating tasks and calls. Neither a
- * missed day nor a restart lowers any of them.
+ * The totals that never go back to zero: month by month, repeating tasks and
+ * calls. Neither a missed day nor a restart lowers any of them.
  */
 const getAllTime = route(
   {

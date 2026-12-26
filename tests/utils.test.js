@@ -35,7 +35,6 @@ const {
   isCallPeriodExempt,
   eventDay,
   isPausedResult,
-  isVacationEvent,
   adjustedSlippage,
   toRanges,
 } = require("../src/utils/vacation");
@@ -1089,10 +1088,10 @@ describe("utils/vacation", () => {
       ).toBe("2026-08-04");
     });
 
-    test("a reschedule has no dueDate, so it uses its own timestamp", () => {
+    test("an event with no day of its own uses its timestamp", () => {
       expect(
         eventDay({
-          type: "task_rescheduled",
+          type: "something_else",
           at: new Date("2026-08-04T09:00:00Z"),
         }),
       ).toBe("2026-08-04");
@@ -1124,29 +1123,6 @@ describe("utils/vacation", () => {
           { type: "habit_result", dueDate: "2026-08-20", completed: false },
           TRIP,
         ),
-      ).toBe(false);
-    });
-  });
-
-  describe("isVacationEvent — timestamp or explicit flag", () => {
-    test("an event during the trip qualifies on its timestamp", () => {
-      expect(
-        isVacationEvent(
-          { type: "task_rescheduled", at: new Date("2026-08-04T09:00:00Z") },
-          TRIP,
-        ),
-      ).toBe(true);
-    });
-
-    test("a trip booked in advance qualifies only via the flag", () => {
-      const bookedAhead = {
-        type: "task_rescheduled",
-        at: new Date("2026-07-20T09:00:00Z"),
-        vacationMove: true,
-      };
-      expect(isVacationEvent(bookedAhead, TRIP)).toBe(true);
-      expect(
-        isVacationEvent({ ...bookedAhead, vacationMove: false }, TRIP),
       ).toBe(false);
     });
   });

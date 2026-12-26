@@ -79,8 +79,8 @@ db.Tasks.find({
 
 The `TaskArchive` collection (`TaskArchive-Test` when `USE_TEST_DB=true`) is an
 append-only event log written by the daily cron and the Task model. Event
-types: `habit_result`, `task_result`, `task_completed`, `task_rescheduled`,
-`call_result`. All events carry `at` (insertion time); task events also carry
+types: `habit_result`, `task_result`, `task_completed`,
+`habit_makeup`, `call_result`. All events carry `at` (insertion time); task events also carry
 `headerName` (denormalized), while `call_result` events have no header fields.
 
 ### Habit results for one task, newest first
@@ -97,12 +97,6 @@ db.TaskArchive.find({
   completed: false,
   at: { $gte: new Date(Date.now() - 28 * 86400000) },
 });
-```
-
-### Tasks pushed to a later date (procrastination signal)
-
-```javascript
-db.TaskArchive.find({ type: "task_rescheduled", pushedLater: true });
 ```
 
 ### Missed call periods per person (call_result, logged at each period boundary)
@@ -298,13 +292,6 @@ db.TaskArchive.find({
   completed: false,
   dueDate: { $gte: trip.startDate, $lte: trip.endDate },
 });
-```
-
-### Reschedules made because of a vacation
-
-```javascript
-// Set by the Vacation panel's re-date flow. Never counted as procrastination.
-db.TaskArchive.find({ type: "task_rescheduled", vacationMove: true });
 ```
 
 ### Months whose permanent totals already bake in a break

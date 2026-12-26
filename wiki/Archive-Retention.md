@@ -80,9 +80,7 @@ times over.
   "recurring": [{ "taskName": "Pay rent", "ecdType": "day_of_month", "scheduled": 1, "completed": 1 }],
   "calls": [{ "callName": "Grandma", "frequency": "biweekly", "scheduled": 2, "completed": 1 }],
   "oneTimeTasks": { "completed": 14, "onTime": 11, "late": 3 },
-  "reschedules": { "total": 5, "pushedLater": 4, "pushedLaterNoReason": 2 },
-  "deletions": { "count": 2, "withReason": 1 },
-  "byHeader": [{ "headerName": "Health", "completed": 19, "missed": 3, "reschedules": 1, "deleted": 0 }]
+  "byHeader": [{ "headerName": "Health", "completed": 19, "missed": 3 }]
 }
 ```
 

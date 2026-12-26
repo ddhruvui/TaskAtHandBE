@@ -89,7 +89,7 @@ wrapper turns into a 400 with that exact message.
 | --- | --- |
 | `requiredString(value, label)` | non-empty after trimming; absent/null/`""` all rejected. Returns the trimmed value |
 | `optionalString(value, label)` | the same rule, but `undefined` passes through |
-| `optionalText(value, label)` | a string that may be empty (notes, reasons) |
+| `optionalText(value, label)` | a string that may be empty (notes) |
 | `optionalBoolean(value, label)` | |
 | `optionalPriority(value, label?)` | a non-negative integer; the upper bound is the model's business |
 | `optionalStringOrNull(value, label)` | `null` is a real value here — it unlinks |

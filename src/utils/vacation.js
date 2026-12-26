@@ -249,9 +249,8 @@ function isCallPeriodExempt(dueDate, frequency, vacations) {
 /**
  * The calendar day an archive event should be judged on.
  *
- * Not every event has a `dueDate`: a reschedule or a deletion only knows when
- * it happened. Getting this wrong is the difference between forgiving a
- * postpone made on holiday and flagging it.
+ * Not every event has a `dueDate`: a finished one-time task is judged on the
+ * day it was done.
  *
  * @param {Object} event
  * @returns {string|null} "YYYY-MM-DD"
@@ -292,23 +291,6 @@ function isPausedResult(event, vacations) {
 }
 
 /**
- * Whether a postpone or deletion happened under vacation cover.
- *
- * Two ways to qualify, and the second is not optional: a trip booked in
- * advance is re-dated *before* it starts, so the event's own timestamp is
- * outside every range. Without the explicit flag the Vacation panel's own
- * re-dating would be logged as procrastination.
- *
- * @param {Object} event
- * @param {Array} vacations
- * @returns {boolean}
- */
-function isVacationEvent(event, vacations) {
-  if (event.vacationMove === true) return true;
-  return isVacationDay(eventDay(event), vacations);
-}
-
-/**
  * Slippage with the days the user was away taken out of it.
  *
  * One formula covers both cases people actually hit. A task planned for Aug 1,
@@ -346,6 +328,5 @@ module.exports = {
   isCallPeriodExempt,
   eventDay,
   isPausedResult,
-  isVacationEvent,
   adjustedSlippage,
 };

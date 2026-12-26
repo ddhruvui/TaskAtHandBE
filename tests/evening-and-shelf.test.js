@@ -1,7 +1,6 @@
 const request = require("supertest");
 const app = require("../src/server");
 const { connectDB, getDatabase } = require("../src/config/db");
-const { foldEvents, emptySummary } = require("../src/models/ArchiveSummary");
 
 beforeAll(connectDB);
 beforeEach(async () => {
@@ -141,23 +140,5 @@ describe("The evening part of a Journal page", () => {
     [{ tomorrow: { when: "8:00" } }],
   ])("refuses %j", async (body) => {
     await put(body).expect(400);
-  });
-});
-
-describe("Monthly summaries keep why things were postponed", () => {
-  test("counts each stated reason once the events are folded", () => {
-    const at = "2026-10-05T10:00:00.000Z";
-    const move = (reason) => ({ type: "task_rescheduled", pushedLater: true, reason, at });
-    const { summary } = foldEvents(emptySummary("2026-10"), [
-      move("Low energy"),
-      move("Low energy"),
-      move("Waiting"),
-      move(null),
-    ]);
-    expect(summary.postponeReasons).toEqual([
-      { reason: "Low energy", count: 2 },
-      { reason: "Waiting", count: 1 },
-    ]);
-    expect(summary.reschedules.pushedLaterNoReason).toBe(1);
   });
 });

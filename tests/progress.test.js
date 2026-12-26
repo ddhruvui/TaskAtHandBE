@@ -288,7 +288,7 @@ describe("Days erased by restarts that used to delete history", () => {
 describe("GET /insights/alltime", () => {
   test("is empty, not an error, before anything has happened", async () => {
     const { body } = await request(app).get("/insights/alltime").expect(200);
-    expect(body).toEqual({ months: [], reasons: [], mostMoved: [], repeating: [], calls: [] });
+    expect(body).toEqual({ months: [], repeating: [], calls: [] });
   });
 
   test("adds folded months, raw events and erased Journal days", async () => {
@@ -300,7 +300,6 @@ describe("GET /insights/alltime", () => {
       recurring: [{ taskName: "Bins", scheduled: 4, completed: 3 }],
       calls: [{ callName: "Mom", scheduled: 2, completed: 2 }],
       oneTimeTasks: { completed: 5, onTime: 4, late: 1 },
-      postponeReasons: [{ reason: "No time", count: 2 }],
     });
     await db.collection("Restarts-Test").insertOne({
       date: "2026-06-10",
@@ -317,7 +316,6 @@ describe("GET /insights/alltime", () => {
       { type: "task_result", taskName: "Bins", completed: true, dueDate: day(0), at: now },
       { type: "call_result", callName: "Mom", frequency: "monthly", completed: false, dueDate: day(0), at: now },
       { type: "task_completed", taskName: "Rent", plannedFor: day(0), doneAt: now, at: now },
-      { type: "task_rescheduled", taskId: "x", pushedLater: true, reason: "No time", at: now },
     ]);
 
     const { body } = await request(app).get("/insights/alltime").expect(200);
@@ -326,40 +324,9 @@ describe("GET /insights/alltime", () => {
       { month: "2026-06", habitDays: 2, tasksFinished: 0, onTime: 0, late: 0, callsMade: 0 },
       { month: "2026-05", habitDays: 22, tasksFinished: 8, onTime: 4, late: 1, callsMade: 2 },
     ]);
-    expect(body.reasons).toEqual([{ reason: "No time", count: 3 }]);
     expect(body.repeating).toEqual([{ taskName: "Bins", scheduled: 5, completed: 4 }]);
     expect(body.calls).toEqual([{ callName: "Mom", scheduled: 3, completed: 2 }]);
     // Reading must not store the current month as if it were folded
     expect(await db.collection("ArchiveSummary-Test").countDocuments()).toBe(1);
-  });
-
-  test("most moved lists open tasks put off more than once", async () => {
-    const header = (await request(app).post("/headers").send({ name: "Home" })).body;
-    const add = async (name) =>
-      (await request(app).post("/tasks").send({ headerId: header._id, name })).body;
-    const [tap, once, done] = [await add("Fix tap"), await add("Once"), await add("Done")];
-    await request(app).put(`/tasks/${done._id}`).send({ done: true }).expect(200);
-    const move = (task, reason = null, extra = {}) => ({
-      type: "task_rescheduled",
-      taskId: task._id,
-      taskName: task.name,
-      pushedLater: true,
-      reason,
-      at: new Date(),
-      ...extra,
-    });
-    await db.collection("TaskArchive-Test").insertMany([
-      move(tap, "Waiting"),
-      move(tap, "Waiting"),
-      move(tap),
-      move(tap, null, { vacationMove: true }),
-      move(once),
-      move(done),
-      move(done),
-    ]);
-    const { body } = await request(app).get("/insights/alltime").expect(200);
-    expect(body.mostMoved).toEqual([
-      { taskId: tap._id, taskName: "Fix tap", headerId: header._id, times: 3, reason: "Waiting" },
-    ]);
   });
 });

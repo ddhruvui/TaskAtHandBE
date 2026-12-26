@@ -101,24 +101,6 @@ router.post("/", createTask);
  *                 type: boolean
  *               priority:
  *                 type: integer
- *               reason:
- *                 type: string
- *                 description: >
- *                   Optional. When the ECD change is a postpone (a one-time date
- *                   pushed later), the reason is stored on the `task_rescheduled`
- *                   archive event and weighed by the AI insights — a postpone with
- *                   no reason is treated as procrastination, a valid reason as a
- *                   legitimate deferral. Ignored for non-reschedule updates.
- *                 example: "Blocked on the vendor's reply"
- *               vacationMove:
- *                 type: boolean
- *                 description: >
- *                   Optional. Set by the Vacation panel when it moves a task out of
- *                   a booked vacation. Stored on the `task_rescheduled` archive event
- *                   and excluded from every procrastination signal — a trip booked in
- *                   advance is re-dated before it starts, so the event's own timestamp
- *                   cannot identify it. Never written to the task itself.
- *                 example: true
  *               journalDate:
  *                 type: string
  *                 description: >
@@ -133,7 +115,7 @@ router.post("/", createTask);
  *       200:
  *         description: Updated task
  *       400:
- *         description: Validation error (e.g. reason is not a string)
+ *         description: Validation error (e.g. done is not a boolean)
  *       404:
  *         description: Task not found
  */
@@ -178,31 +160,16 @@ router.post("/:id/makeup", makeUpTask);
  *   delete:
  *     tags: [Tasks]
  *     summary: Delete a task
+ *     description: >
+ *       Deleting never affects Insights. An undone task leaves no trace; a
+ *       finished one-time task is archived as `task_completed` first, so it
+ *       still counts as done.
  *     parameters:
  *       - in: path
  *         name: id
  *         required: true
  *         schema:
  *           type: string
- *     requestBody:
- *       required: false
- *       description: >
- *         Optional deletion reason. When an undone task is deleted, the reason is
- *         stored in the archive as a `task_deleted` event and surfaced to the AI
- *         insights. Clients require it for undone tasks; done tasks ignore it.
- *         Send `noLongerRequired: true` instead for a valid delete (the task is
- *         simply no longer required) — nothing is archived.
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               reason:
- *                 type: string
- *                 example: "Too big, splitting it up"
- *               noLongerRequired:
- *                 type: boolean
- *                 description: Valid delete — skip the `task_deleted` archive event
  *     responses:
  *       200:
  *         description: Deleted confirmation
@@ -213,8 +180,6 @@ router.post("/:id/makeup", makeUpTask);
  *               properties:
  *                 deleted:
  *                   type: string
- *       400:
- *         description: reason is not a string, or noLongerRequired is not a boolean
  *       404:
  *         description: Task not found
  */

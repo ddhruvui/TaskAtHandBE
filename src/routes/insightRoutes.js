@@ -26,7 +26,7 @@ const {
  *         description: How many days back to analyze
  *     responses:
  *       200:
- *         description: Habit rates, streaks, task slippage, reschedule counts
+ *         description: Habit rates, streaks, task slippage, calls
  */
 router.get("/stats", getStats);
 
@@ -41,7 +41,7 @@ router.get("/stats", getStats);
  *       nightly cron run; it is the AI-free half of insights.
  *     responses:
  *       200:
- *         description: Stored habit rates, streaks, task slippage, reschedule counts
+ *         description: Stored habit rates, streaks, task slippage, calls
  *       404:
  *         description: The cron has not written a snapshot yet
  */
@@ -54,8 +54,7 @@ router.get("/stats/latest", getStatsSnapshot);
  *     tags: [Insights]
  *     summary: Totals that never go back to zero (no AI)
  *     description: >
- *       Month-by-month habit days, tasks and calls, the reasons things were
- *       postponed, open tasks that keep being moved, repeating tasks and calls.
+ *       Month-by-month habit days, tasks and calls, repeating tasks and calls.
  *       Neither a missed day, the archive prune nor a restart lowers them.
  *     responses:
  *       200:
