@@ -1277,6 +1277,33 @@ The Insights Journal: which done tasks belong to a day, how they are grouped, an
 
 ---
 
+## tests/task-suggestion.test.js
+
+`POST /tasks/suggest`, the AI box of the clients' Add task form. The Gemini SDK is mocked; no test reaches the API.
+
+### Unit
+
+| Test | What it checks |
+| ---- | -------------- |
+| calendarFrom labels two weeks from the given day, across a year end | 14 days, `today:` / `tomorrow:` labels |
+| cleanSuggestion makes a plain one-line name and one note per line | Bullets, bold, line breaks, full stop and non-strings removed |
+| cleanSuggestion drops a note that only repeats the name | `notes: ""` |
+| cleanSuggestion escapes text the notes markup would swallow | `__` in a link and `\` stay visible |
+| cleanSuggestion is null without a usable name | Blank, missing or null answer |
+
+### API
+
+| Test | What it checks |
+| ---- | -------------- |
+| returns a name and notes, and stores nothing | 200; trimmed text, list and calendar sent to the model; `Tasks-Test` empty |
+| headerName and date are optional | No `list` sent; the calendar defaults to today |
+| 400 for missing, blank or overlong text and a bad date, without asking the model | Every bad body → 400, no model call |
+| 503 without GEMINI_API_KEY | No model call |
+| a busy model hands over to the next one | 503 on the first model, 200 from the second |
+| 503 when every model is busy, or the answer has no name | Nothing usable → 503 |
+
+---
+
 ## tests/done-at.test.js
 
 Tests the `doneAt` timestamp lifecycle across user toggles and cron resets.

@@ -3,6 +3,10 @@ const Header = require("../models/Header");
 const JournalPage = require("../models/JournalPage");
 const { recordMakeUp } = require("../services/insightsService");
 const {
+  suggestTask,
+  MAX_TEXT_LENGTH,
+} = require("../services/taskSuggestionService");
+const {
   route,
   requireFound,
   isPriorityRangeError,
@@ -12,6 +16,7 @@ const {
   ValidationError,
   requiredString,
   optionalString,
+  optionalText,
   optionalBoolean,
   optionalPriority,
   optionalDateString,
@@ -71,6 +76,44 @@ const createTask = route(
     });
 
     res.status(201).json(task);
+  },
+);
+
+/**
+ * POST /tasks/suggest  { text, headerName?, date? }
+ * A task name and notes worded by AI from what the user wants to get done.
+ * Stores nothing: the client fills its Add task form with the answer. 503
+ * without `GEMINI_API_KEY` or when the model gives no answer in time.
+ */
+const suggest = route(
+  { action: "suggesting task", failure: "Failed to suggest a task" },
+  async (req, res) => {
+    const body = req.body || {};
+    const text = requiredString(body.text, "text");
+    if (text.length > MAX_TEXT_LENGTH) {
+      throw new ValidationError(
+        `text must be at most ${MAX_TEXT_LENGTH} characters`,
+      );
+    }
+    const headerName = optionalText(body.headerName, "headerName");
+    const date =
+      optionalDateString(body.date, "date") || JournalPage.todayIn();
+    if (Number.isNaN(Date.parse(date))) {
+      throw new ValidationError("date must be a real calendar day");
+    }
+    if (!process.env.GEMINI_API_KEY) {
+      return res
+        .status(503)
+        .json({ error: "GEMINI_API_KEY is not configured on the server" });
+    }
+
+    const suggestion = await suggestTask({ text, headerName, date });
+    if (!suggestion) {
+      return res.status(503).json({
+        error: "The AI model is busy right now. Try again in a minute.",
+      });
+    }
+    res.json(suggestion);
   },
 );
 
@@ -148,6 +191,7 @@ const makeUpTask = route(
 module.exports = {
   getTasksByHeader,
   createTask,
+  suggest,
   updateTask,
   deleteTask,
   makeUpTask,

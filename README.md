@@ -24,6 +24,7 @@ Node.js/Express REST API backend for the TaskAtHand application, backed by Mongo
 - **Nightly stats snapshot** — cron step 9 recomputes habit streaks, completion rates, on-time counts and call results from the archive **every night with no AI involved** (no API key required, not affected by `skipInsights`) and stores them in `InsightStats`, readable at `GET /insights/stats/latest`. Streaks stay current daily; the coaching narrative is refreshed daily
 - **AI insights** — daily coaching report (habits on track/slipping, procrastination flags, call reminders, suggestions) generated via the Google Gemini API (`gemini-3.7-flash` by default) and stored in the `Insights` collection. The cron calls the API **once per UTC day**; a second run the same day skips. `POST /insights/generate` bypasses the gate but consumes that day's run — the one gate it does *not* bypass is vacation, which suppresses reports entirely (409) until the user is home. Tasks finished on or before their planned date count as on time, never as slippage
 - **Insights Journal** — `GET /insights/journal` lists what got done on a day (one-time tasks, habits left out) grouped by header/project in the user's time zone; `POST /insights/journal` has Gemini write it up as a few plain-language lines per group and stores it in `DaySummaries`. Asking for it never touches the journal page; the nightly cron adds it there
+- **AI task wording** — `POST /tasks/suggest` turns a rough description into a task name and notes for the clients' Add task form. It only uses what was said, writes "tomorrow" as a date, and stores nothing. Same Gemini key and models as the Insights Journal
 - **Restart** — `POST /restart { "confirm": true }` begins every current streak again from today and **deletes nothing**: beads, best streaks, totals, counts, reports and the Journal stay. `GET /restart` returns the latest so clients can show "Restarted from …"
 - **All-time totals** — `GET /insights/alltime` and each habit's `beads` / `bestStreak` never go back to zero, not even for days an old restart erased (those are read from the Journal)
 - **Counts** — a day's total and a ten-minute average, kept apart; only the averages are averaged, and a day without one is unknown, not zero
@@ -84,6 +85,7 @@ TaskAtHandBE/
 │   │   ├── imagekitService.js  # Signs uploads, deletes files
 │   │   ├── headerOrder.js      # Server-owned project↔header ordering
 │   │   ├── daySummaryService.js # Insights Journal: a day's done tasks, grouped + AI lines
+│   │   ├── taskSuggestionService.js # Add task's AI box: a name and notes from a description
 │   │   └── insightsService.js  # Stats computation + snapshot + Anthropic API call
 │   ├── utils/                  # Shared rules — see wiki/Home.md
 │   │   ├── collections.js      # The -Test collection switch
@@ -173,7 +175,7 @@ Server listens on **port 3002** by default.
 | `USE_TEST_DB` | `false`       | `true` → use `*-Test` collections (Headers, Tasks, Events, LifeEvents, Affirmations, Calls, Vacations, OnCalls, JournalPages, DaySummaries, Goals, Projects, TaskArchive, ArchiveSummary, Insights, InsightStats) |
 | `GEMINI_API_KEY` | —          | Google Gemini API key for AI insight generation (optional; insights are skipped without it) |
 | `GEMINI_MODEL` | `gemini-3.7-flash` | Which Gemini model writes the daily report. Read per call, so a restart switches it — no deploy. Set to `gemini-3.1-pro-preview` once billing is enabled (Pro has no free-tier quota) |
-| `DAY_SUMMARY_MODEL` | `gemini-3.5-flash-lite` | Model for the Insights Journal summary. A busy one hands over to `gemini-3.1-flash-lite`, `gemini-flash-lite-latest`, then `GEMINI_MODEL` |
+| `DAY_SUMMARY_MODEL` | `gemini-3.5-flash-lite` | Model for the Insights Journal summary and `POST /tasks/suggest`. A busy one hands over to `gemini-3.1-flash-lite`, `gemini-flash-lite-latest`, then `GEMINI_MODEL` |
 | `IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_PRIVATE_KEY`, `IMAGEKIT_URL_ENDPOINT` | — | ImageKit account for Dream Board pictures (optional; without all three uploads answer 503). Only the public key is ever sent to a client |
 | `IMAGEKIT_FOLDER` | `TaskAtHand` | ImageKit folder the pictures go in; `-test` is added when `USE_TEST_DB=true` |
 | `INSIGHT_RETENTION_COUNT` | `100` | How many stored AI reports survive cron step 11. Floored at the `/insights/history` ceiling (`Insight.MAX_HISTORY`), so it can only ever be raised |
@@ -238,6 +240,7 @@ report is missing, `insightSkipped` in the cron response names the reason.
 | -------- | ------------ | ----------------------------------------------- |
 | `GET`    | `/tasks`     | List tasks for a header (`?headerId=` required) |
 | `POST`   | `/tasks`     | Create a task                                   |
+| `POST`   | `/tasks/suggest` | AI task name and notes from a rough description (`{ text, headerName?, date? }`); stores nothing |
 | `PUT`    | `/tasks/:id` | Update task fields, done status, or priority |
 | `DELETE` | `/tasks/:id` | Delete a task (never affects insights) |
 | `POST`   | `/tasks/:id/makeup` | Make up a habit's latest missed day so its streak survives (logs `habit_makeup`) |
@@ -432,6 +435,7 @@ npm run cleartest
 | `archive.test.js`        | TaskArchive event log: cron archiving, date changes and deletes leaving no trace, `GET /archive`, and vacation rules surviving the permanent monthly fold |
 | `insights.test.js`       | Stats computation (incl. on-time vs late, habit make-ups and `POST /tasks/:id/makeup`, and every vacation rule: paused days, streak restart, the display freeze, adjusted slippage, call exemption, lifetime totals), the once-per-day report gate, and the four `/insights` endpoints |
 | `day-summary.test.js`    | Insights Journal: picking a day's done one-time tasks in the user's zone (live + archived, habits out), grouping, the AI write-up (mocked model, fallback, retries, 503s), `stale` |
+| `task-suggestion.test.js` | `POST /tasks/suggest`: the calendar sent to the model, cleaning its answer, validation, hand-over when busy, 503s, nothing stored (mocked model) |
 | `merge-lines.test.js`    | Two edits of one Journal list merged without losing a line (unit, no database) |
 | `journal-summary.test.js` | The nightly summary in the journal: the user's lines first and untouched, no repeats (own wording, pasted, re-run, cleared page), catch-up after a busy model, its place in the cron |
 | `restart.test.js`        | `POST /restart` (confirm guard, deletes nothing, records the local day, keeps the log) and `GET /restart` (null, latest) |

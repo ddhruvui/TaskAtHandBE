@@ -3,6 +3,7 @@ const router = express.Router();
 const {
   getTasksByHeader,
   createTask,
+  suggest,
   updateTask,
   deleteTask,
   makeUpTask,
@@ -72,6 +73,50 @@ router.get("/", getTasksByHeader);
  *         description: Header not found
  */
 router.post("/", createTask);
+
+/**
+ * @openapi
+ * /tasks/suggest:
+ *   post:
+ *     tags: [Tasks]
+ *     summary: Suggest a task name and notes from a rough description (AI)
+ *     description: >
+ *       Nothing is stored and no task is created; the client shows the answer
+ *       in its Add task form for the user to edit and save.
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [text]
+ *             properties:
+ *               text:
+ *                 type: string
+ *                 maxLength: 2000
+ *                 description: What the user wants to get done, in their own words
+ *                 example: need to call the dentist tmrw about the crown
+ *               headerName:
+ *                 type: string
+ *                 description: The list the task goes in, as context
+ *               date:
+ *                 type: string
+ *                 description: >
+ *                   The client's local day ("YYYY-MM-DD"), so "tomorrow" can be
+ *                   written as a date. Defaults to today in JOURNAL_TIMEZONE.
+ *     responses:
+ *       200:
+ *         description: The suggestion
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/TaskSuggestion'
+ *       400:
+ *         description: Validation error
+ *       503:
+ *         description: GEMINI_API_KEY not configured, or the model stayed busy
+ */
+router.post("/suggest", suggest);
 
 /**
  * @openapi

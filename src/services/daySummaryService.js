@@ -413,10 +413,15 @@ async function askOnce(client, request, timeoutMs) {
  * @param {Object} question  { system, schema, input }
  * @param {Object} [options]
  * @param {number} [options.deadline]  epoch ms after which to stop trying
+ * @param {number} [options.attemptMs]  shorter time limit for each attempt
+ * @param {string} [options.label]  names the caller in the log
  * @returns {Promise<{answer: Object, model: string}>}
  * @throws {ModelBusyError} when every attempt failed for a transient reason
  */
-async function askGemini({ system, schema, input }, { deadline = Infinity } = {}) {
+async function askGemini(
+  { system, schema, input },
+  { deadline = Infinity, attemptMs = Infinity, label = "DaySummary" } = {},
+) {
   const { GoogleGenAI } = require("@google/genai");
   const client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
   const base = {
@@ -436,7 +441,7 @@ async function askGemini({ system, schema, input }, { deadline = Infinity } = {}
     const timeLeft = deadline - Date.now();
     if (timeLeft <= 0) break;
     const model = attemptModel(retry.attempts[i]);
-    const timeoutMs = Math.min(retry.attempts[i].timeoutMs, timeLeft);
+    const timeoutMs = Math.min(retry.attempts[i].timeoutMs, attemptMs, timeLeft);
     try {
       return await askOnce(client, { ...base, model }, timeoutMs);
     } catch (error) {
@@ -444,7 +449,7 @@ async function askGemini({ system, schema, input }, { deadline = Infinity } = {}
       if (isClientError(error) && error.status !== 404) throw error;
       lastError = error;
       console.error(
-        `[DaySummary] Attempt ${i + 1} (${model}) failed:`,
+        `[${label}] Attempt ${i + 1} (${model}) failed:`,
         error.status || "",
         error.message,
       );
