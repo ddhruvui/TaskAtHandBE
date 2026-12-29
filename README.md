@@ -85,7 +85,7 @@ TaskAtHandBE/
 │   │   ├── imagekitService.js  # Signs uploads, deletes files
 │   │   ├── headerOrder.js      # Server-owned project↔header ordering
 │   │   ├── daySummaryService.js # Insights Journal: a day's done tasks, grouped + AI lines
-│   │   ├── taskSuggestionService.js # Add task's AI box: a name and notes from a description
+│   │   ├── taskSuggestionService.js # The AI box of Add task, todo and project: a name and notes from a description
 │   │   └── insightsService.js  # Stats computation + snapshot + Anthropic API call
 │   ├── utils/                  # Shared rules — see wiki/Home.md
 │   │   ├── collections.js      # The -Test collection switch

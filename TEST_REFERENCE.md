@@ -1279,7 +1279,7 @@ The Insights Journal: which done tasks belong to a day, how they are grouped, an
 
 ## tests/task-suggestion.test.js
 
-`POST /tasks/suggest`, the AI box of the clients' Add task form. The Gemini SDK is mocked; no test reaches the API.
+`POST /tasks/suggest`, the AI box of the clients' Add task forms (todo and project). The Gemini SDK is mocked; no test reaches the API.
 
 ### Unit
 
