@@ -130,6 +130,19 @@ const options = {
             updatedAt: { type: "string", format: "date-time" },
           },
         },
+        TaskSuggestion: {
+          type: "object",
+          description: "AI wording for a new task. Nothing is stored.",
+          properties: {
+            name: { type: "string", example: "Call the dentist" },
+            notes: {
+              type: "string",
+              description:
+                'One point per line, in the same markup as Task.notes; "" when the name says it all',
+              example: "On Wed, Dec 30\nAsk about the crown",
+            },
+          },
+        },
         Event: {
           type: "object",
           properties: {

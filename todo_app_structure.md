@@ -1281,6 +1281,13 @@ Creates a new task. Priority is automatically assigned just before the first don
 
 ---
 
+#### `POST /tasks/suggest`
+
+AI wording for a new task: `{ text, headerName?, date? }` → `200 { name, notes }`.
+Stores nothing; the client fills its Add task form and the user saves it with
+`POST /tasks`. `text` is required (at most 2000 characters); `date` is the
+client's local day. `503` without `GEMINI_API_KEY` or when the model is busy.
+
 #### `PUT /tasks/:id`
 
 Updates a task. Handles the following cases:

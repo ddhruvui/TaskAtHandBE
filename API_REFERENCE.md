@@ -767,6 +767,40 @@ Creates a new task. Automatically inserted just before the first done task in th
 
 ---
 
+### `POST /tasks/suggest`
+
+Words a task name and notes with AI from a rough description. **Stores nothing and creates no task**: the clients fill their Add task form with the answer, and the user edits it and saves it with `POST /tasks`.
+
+**Request Body:**
+
+```json
+{
+  "text": "need to call the dentist tmrw about the crown",
+  "headerName": "Health",
+  "date": "2026-12-29"
+}
+```
+
+| Field        | Required | Type   | Notes                                                                                                   |
+| ------------ | -------- | ------ | ------------------------------------------------------------------------------------------------------- |
+| `text`       | Yes      | string | Non-empty, at most 2000 characters                                                                      |
+| `headerName` | No       | string | The list the task goes in, as context for the model                                                     |
+| `date`       | No       | string | The client's local day (`"YYYY-MM-DD"`), so "tomorrow" is written as a date. Default: today in `JOURNAL_TIMEZONE` |
+
+**Response `200`:**
+
+```json
+{ "name": "Call the dentist", "notes": "On Wed, Dec 30\nAsk about the crown" }
+```
+
+`notes` has one point per line, in the same markup as a task's notes, and is `""` when the name says it all. The model is the day summary's (`DAY_SUMMARY_MODEL`, with the same hand-over when one is busy), given 10 seconds per attempt and 25 seconds in all.
+
+**Error `400`:** missing, blank or overlong `text`; `headerName` not a string; `date` not a real day.
+
+**Error `503`:** `GEMINI_API_KEY` is not set, or the model gave no usable answer in time.
+
+---
+
 ### `PUT /tasks/:id`
 
 Updates a task. All body fields are optional — send only what needs to change.
