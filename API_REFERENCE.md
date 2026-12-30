@@ -418,7 +418,7 @@ interface Count {
   date: string; // "YYYY-MM-DD"
   habitName: string; // "" for none
   count: number; // whole number above zero
-  minutes: number | null; // 10: a ten-minute average. null: the day's total
+  minutes: number | null; // 10: a ten-minute average. null: part of the day's total
   source: "app" | "journal"; // "journal": imported from a Journal line
   createdAt: string;
   updatedAt: string;
@@ -2476,7 +2476,7 @@ Base path: `/counts`. See [`Count`](#count).
 | --- | --- |
 | `GET /counts` | Every count, oldest day first |
 | `GET /counts/summary?minutes=10&habitName=Dhun` | `{ minutes, counted, average, lowest, highest }` over counts of that length (default 10; `habitName` ignores case, omit for all). `counted: 0` with `null`s when there are none |
-| `POST /counts` | `{ date, count, minutes?, habitName? }` → 201. `minutes` defaults to `10`; **send `null` for a day's total**. A future `date` → 400 (today is judged at UTC+14) |
+| `POST /counts` | `{ date, count, minutes?, habitName? }` → 201. `minutes` defaults to `10`; **send `null` to add to a day's total**: a day may hold several, and its total is their sum. A future `date` → 400 (today is judged at UTC+14) |
 | `PUT /counts/:id` | Any of the same fields |
 | `DELETE /counts/:id` | `{ "deleted": id }` |
 
